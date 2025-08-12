@@ -10,6 +10,10 @@ from nltk.stem import WordNetLemmatizer
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.impute import SimpleImputer
 
+nltk.download('punkt')
+nltk.download('stopwords')
+nltk.download('wordnet')
+
 # Stopwords source with safe fallback (avoid downloading at import time)
 try:
     from nltk.corpus import stopwords as nltk_stopwords
