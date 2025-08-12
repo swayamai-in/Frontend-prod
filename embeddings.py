@@ -32,7 +32,7 @@ class TextEmbeddings:
 
 
     def embeddings_word2vec(self, text, seed=42):
-        selfset_random_seed(seed)
+        self.set_random_seed(seed)
         self.w2v_model = Word2Vec(sentences=text, vector_size=100, sg=0,hs=1,window=5, min_count=1, workers=4, seed=seed)
         pkl_file_name =f'word2vec.pkl'
         output_pkl_file =os.path.join(self.output_folder,pkl_file_name)
