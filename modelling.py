@@ -14,6 +14,7 @@ from sklearn.metrics import (
     make_scorer
 )
 from sklearn.linear_model import LogisticRegression
+import joblib
 from sklearn.svm import SVC
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.naive_bayes import MultinomialNB
@@ -40,6 +41,9 @@ from sklearn.metrics import homogeneity_score
 from sklearn.tree import DecisionTreeRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.linear_model import BayesianRidge
+from sklearn.ensemble import RandomForestRegressor
+from xgboost import XGBRegressor
+from sklearn.svm import SVR
 
 # Gensim imports
 import gensim
@@ -200,19 +204,24 @@ class Classification:
 
         grid_search = GridSearchCV(model, param_grid, scoring=scoring_metrics, refit='f1', cv=self.skf, n_jobs=-1)
         grid_search.fit(X, y)
+
         scores = pd.DataFrame(grid_search.cv_results_)
         scores["Model Name"] = model_name
-        cols-of_interest = ["Model Name", "params"]
+        cols_of_interest = ["Model Name", "params"]
+        # include only existing mean_test_* columns
         for metric in scoring_metrics.keys():
-            cols_of_interest.append(f"mean_test_{metric}")
-            
-        scores = scores[cols_of_interest]
-        scores["average_score"] = scores[[f"mean_test_{metric}" for metric in scoring_metrics.keys()]].mean(axis=1)
+            colname = f"mean_test_{metric}"
+            if colname in scores.columns:
+                cols_of_interest.append(colname)
+
+        cols_to_keep = [c for c in cols_of_interest if c in scores.columns]
+        scores = scores[cols_to_keep]
+        mean_cols = [f"mean_test_{metric}" for metric in scoring_metrics.keys() if f"mean_test_{metric}" in scores.columns]
+        scores["average_score"] = scores[mean_cols].mean(axis=1) if mean_cols else 0.0
         Results = pd.concat([Results, scores], ignore_index=True)
 
-        best_index = scores["average_score"].idxmax()
-        best_params = scores.loc[best_index, "params"]
-        best_model = grid_search.best_estimator_.set_params(**best_params)
+        # Use the refit estimator for predictions
+        best_model = grid_search.best_estimator_
         y_pred = best_model.predict(X_test)
 
         validation_scores = [
@@ -223,16 +232,16 @@ class Classification:
         ]
 
         validation_entry = [
-            model_name, 
-            str(best_params) if best_params else "{}",
+            model_name,
+            str(grid_search.best_params_) if hasattr(grid_search, 'best_params_') else "{}",
             *validation_scores,
             sum(validation_scores) / len(validation_scores)
         ]
-        validation_Results.loc[len(validation_Results)] = validation_entry
+    validation_Results.loc[len(validation_Results)] = validation_entry
 
-        output_pkl_file = os.path.join(self.output_folder, f"{model_name}_best_model.pkl")
-        joblib.dump(best_model, output_pkl_file)    
-        return Results, validation_Results
+    output_pkl_file = os.path.join(self.output_folder, f"{model_name}_model.pkl")
+    joblib.dump(best_model, output_pkl_file)
+    return Results, validation_Results
     
     def logistic_regression(self, X, y, X_test, y_test, Results, validation_Results, model_name):
         model = LogisticRegression(max_iter=1000)
@@ -306,20 +315,23 @@ class Regression:
 
         grid_search = GridSearchCV(model, param_grid, scoring=scoring_metrics, refit='r2', cv=self.skf, n_jobs=-1)
         grid_search.fit(X, y)
+
         scores = pd.DataFrame(grid_search.cv_results_)
         scores["Model Name"] = model_name
         cols_of_interest = ["Model Name", "params"]
         for metric in scoring_metrics.keys():
-            cols_of_interest.append(f"mean_test_{metric}")
-            
-        scores = scores[cols_of_interest]
-        #scores["average_score"] = scores[[f"mean_test_{metric}" for metric in scoring_metrics.keys()]].mean(axis=1)
-        Results = pd.concat([Results, scores], ignore_index=True)
+            colname = f"mean_test_{metric}"
+            if colname in scores.columns:
+                cols_of_interest.append(colname)
 
+        cols_to_keep = [c for c in cols_of_interest if c in scores.columns]
+        scores = scores[cols_to_keep]
+        mean_cols = [f"mean_test_{metric}" for metric in scoring_metrics.keys() if f"mean_test_{metric}" in scores.columns]
+        scores["average_score"] = scores[mean_cols].mean(axis=1) if mean_cols else 0.0
+        Results = pd.concat([Results, scores], ignore_index=True)
+        # For regression, check r2 present and use the refit estimator for predictions
         if "mean_test_r2" in scores.columns:
-            best_index = scores["mean_test_r2"].idxmax()
-            best_params = scores.loc[best_index, "params"]
-            best_model = grid_search.best_estimator_.set_params(**best_params)
+            best_model = grid_search.best_estimator_
             y_pred = best_model.predict(X_test)
 
             validation_scores = [
@@ -329,18 +341,18 @@ class Regression:
             ]
 
             validation_entry = [
-                model_name, 
-                str(best_params) if best_params else "{}",
+                model_name,
+                str(grid_search.best_params_) if hasattr(grid_search, 'best_params_') else "{}",
                 *validation_scores,
                 sum(validation_scores) / len(validation_scores)
             ]
             validation_Results.loc[len(validation_Results)] = validation_entry
 
-            output_pkl_file = os.path.join(self.output_folder, f"{model_name}_best_model.pkl")
-            joblib.dump(best_model, output_pkl_file)    
+            output_pkl_file = os.path.join(self.output_folder, f"{model_name}_model.pkl")
+            joblib.dump(best_model, output_pkl_file)
         else:
             raise KeyError("mean_test_r2 not found in scores DataFrame. Please check the model and parameter grid.")
-        
+
         return Results, validation_Results
     
     def linear_regression(self, X, y, X_test, y_test, Results, validation_Results, model_name):
@@ -392,15 +404,15 @@ class Regression:
         }
         return self._evaluate_model_with_grid_search(model, param_grid, X, y, X_test, y_test, Results, validation_Results, model_name)  
 
-def bayesian_ridge_regressor(self, X, y, X_test, y_test, Results, validation_Results, model_name):
-    model = BayesianRidge()
-    param_grid = {
-        'alpha_1': [1e-6, 1e-5, 1e-4],
-        'alpha_2': [1e-6, 1e-5, 1e-4],
-        'lambda_1': [1e-6, 1e-5, 1e-4],
-        'lambda_2': [1e-6, 1e-5, 1e-4],
-    }
-    return self._evaluate_model_with_grid_search(model, param_grid, X, y, X_test, y_test, Results, validation_Results, model_name)  
+    def bayesian_ridge_regressor(self, X, y, X_test, y_test, Results, validation_Results, model_name):
+        model = BayesianRidge()
+        param_grid = {
+            'alpha_1': [1e-6, 1e-5, 1e-4],
+            'alpha_2': [1e-6, 1e-5, 1e-4],
+            'lambda_1': [1e-6, 1e-5, 1e-4],
+            'lambda_2': [1e-6, 1e-5, 1e-4],
+        }
+        return self._evaluate_model_with_grid_search(model, param_grid, X, y, X_test, y_test, Results, validation_Results, model_name)  
 
 class CodeSimilarity:
     def __init__(self, tokenizer):
@@ -415,8 +427,8 @@ class CodeSimilarity:
         df["Similarity"] = round(results[3]*100,2)
         
     def calculate_line_similarity(self, lines1, lines2):
-        tokenized_lines1 = [tuple(self.word_tokenizer)(line) for line in lines1]
-        tokenized_lines2 = [tuple(self.word_tokenizer)(line) for line in lines2]
+        tokenized_lines1 = [tuple(self.word_tokenizer(line)) for line in lines1]
+        tokenized_lines2 = [tuple(self.word_tokenizer(line)) for line in lines2]
         counter1 = Counter(tokenized_lines1)
         counter2 = Counter(tokenized_lines2)
         common_lines_count = sum((counter1 & counter2).values())
