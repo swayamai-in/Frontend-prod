@@ -15,6 +15,8 @@ class TextEmbeddings:
 
     def set_output_folder(self, output_folder):
         self.output_folder = output_folder
+        if self.output_folder and not os.path.exists(self.output_folder):
+            os.makedirs(self.output_folder)
 
     def embeddings_tfidf(self, text, ngram=1):
         """Fit TF-IDF on text and return dense numpy array."""
@@ -32,14 +34,19 @@ class TextEmbeddings:
         return self.tfidf_vector.transform(arr).toarray()
 
     def embeddings_word2vec(self, text, seed=42):
-    self.set_random_seed(seed)
-    # local import to avoid heavy dependency at module import
-    from gensim.models import Word2Vec
-    self.w2v_model = Word2Vec(sentences=text, vector_size=100, sg=0, hs=1, window=5, min_count=1, workers=4, seed=seed)
-    pkl_file_name = f'word2vec_model.pkl'
-    output_pkl_file = os.path.join(self.output_folder or '.', pkl_file_name)
-    joblib.dump(self.w2v_model, output_pkl_file)
-    return np.asarray(self.vectorize(text, model=self.w2v_model))
+        self.set_random_seed(seed)
+        # local import to avoid heavy dependency at module import
+        try:
+            from gensim.models import Word2Vec
+        except Exception as e:
+            raise RuntimeError("gensim is required for Word2Vec embeddings") from e
+
+        # Expecting `text` to be an iterable of token lists
+        self.w2v_model = Word2Vec(sentences=text, vector_size=100, sg=0, hs=1, window=5, min_count=1, workers=4, seed=seed)
+        pkl_file_name = f'word2vec_model.pkl'
+        output_pkl_file = os.path.join(self.output_folder or '.', pkl_file_name)
+        joblib.dump(self.w2v_model, output_pkl_file)
+        return np.asarray(self.vectorize(text, model=self.w2v_model))
 
     def embeddings_word2vec_test_data(self, text):
         if self.w2v_model is None:
