@@ -1,8 +1,8 @@
-from flask import Flask, render_template, request, redirect, url_for, send_from_directory, flash
 import os
 import uuid
-import pandas as pd
 import traceback
+import pandas as pd
+from flask import Flask, render_template, request, redirect, url_for, send_from_directory, flash
 
 # Processing modules are imported lazily inside the request handler to avoid
 # import-time failures for optional heavy ML/NLP packages. See run_job().
@@ -25,52 +25,49 @@ def allowed_file(filename):
 
 
 def normalize_process_return(ret):
-    # Several functions return tuples in different orders. Normalize to (summary, customer_files, num_models, processing_logger)
+    # Normalize to (summary, customer_files, num_models). Hide processing log from UI.
     summary = None
     customer_files = []
     num_models = None
-    processing_logger = None
 
-    # NEW: accept dict returns too
+    # dict return
     if isinstance(ret, dict):
         return (
             ret.get('summary'),
             ret.get('customer_files', []),
             ret.get('num_models'),
-            ret.get('processing_logger'),
         )
 
     if not isinstance(ret, (list, tuple)):
-        return (None, [], None, {'error': 'unexpected return type'})
+        return (None, [], None)
 
-    # Try to find dict for processing_logger
-    for x in ret:
-        if isinstance(x, dict):
-            processing_logger = x
-    # Find list of customer files
-    for x in ret:
-        if isinstance(x, list):
-            customer_files = x
-    # Find summary (DataFrame) or similar
+    # pick DataFrame-like as summary
     for x in ret:
         try:
-            if hasattr(x, 'to_html'):
+            import pandas as _pd
+            if isinstance(x, _pd.DataFrame):
                 summary = x
                 break
         except Exception:
             pass
-    # Find ints
+
+    # pick list as customer_files
+    for x in ret:
+        if isinstance(x, list):
+            customer_files = x
+            break
+
+    # pick int as num_models
     for x in ret:
         if isinstance(x, int):
             num_models = x
+            break
 
-    # Fallback ordering if nothing matched
     if summary is None and len(ret) > 0:
         summary = ret[0]
     if not customer_files and len(ret) > 1 and isinstance(ret[1], list):
         customer_files = ret[1]
-
-    return summary, customer_files, num_models, processing_logger
+    return summary, customer_files, num_models
 
 
 @app.route('/')
@@ -149,22 +146,22 @@ def run_job():
         # reported when the user tries to run a job.
         if use_case == 'classification':
             from Classification_Modelling import classification_process
-            summary, customer_files, num_models, processing_logger = normalize_process_return(
+            summary, customer_files, num_models = normalize_process_return(
                 classification_process(file_path, fields, label, output_job_dir)
             )
         elif use_case == 'clustering':
             from Cluster_Modelling import clustering_process
-            summary, customer_files, num_models, processing_logger = normalize_process_return(
+            summary, customer_files, num_models = normalize_process_return(
                 clustering_process(file_path, fields, output_job_dir)
             )
         elif use_case == 'non_nlp_clustering':
             from non_nlp_clustering import non_nlp_clustering_process
-            summary, customer_files, num_models, processing_logger = normalize_process_return(
+            summary, customer_files, num_models = normalize_process_return(
                 non_nlp_clustering_process(file_path, fields, output_job_dir)
             )
         elif use_case == 'regression':
             from Regression import regression_process
-            summary, customer_files, num_models, processing_logger = normalize_process_return(
+            summary, customer_files, num_models = normalize_process_return(
                 regression_process(file_path, fields, label, output_job_dir)
             )
         else:
@@ -172,7 +169,6 @@ def run_job():
             return redirect(url_for('index'))
     except ImportError as e:
         tb = traceback.format_exc()
-        # Provide guidance about missing package
         return render_template('results.html', error=f"Missing package: {e}. Please install required packages in the Python environment.", traceback=tb)
     except Exception as e:
         tb = traceback.format_exc()
@@ -204,7 +200,7 @@ def run_job():
     except Exception:
         summary_html = str(summary)
 
-    return render_template('results.html', summary_html=summary_html, download_files=download_files, job_id=job_id, processing_logger=processing_logger, num_models=num_models)
+    return render_template('results.html', summary_html=summary_html, download_files=download_files, job_id=job_id, num_models=num_models)
 
 
 @app.route('/download/<job_id>/<path:filename>')

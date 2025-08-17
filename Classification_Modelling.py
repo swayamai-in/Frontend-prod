@@ -100,7 +100,7 @@ def classification_process(file, fields, label, output_folder):
     embeddings = TextEmbeddings()
     embeddings.set_output_folder(output_folder)
 
-    # TF-IDF sparse + SVD reduction
+    # --- TF-IDF sparse + SVD reduction (always on) ---
     tfidf_sparse_train = embeddings.embeddings_tfidf(
         X_train["Cleaned_data"], ngram=1, sparse_return=True, max_features=200000, min_df=2, max_df=0.95
     )
@@ -108,15 +108,52 @@ def classification_process(file, fields, label, output_folder):
         X_test["Cleaned_data"], sparse_return=True
     )
 
-    # choose components adaptively
     n_comps = 300
     try:
-        X_train_svd = embeddings.svd_fit(tfidf_sparse_train, n_components=n_comps)
-        X_test_svd = embeddings.svd_transform(tfidf_sparse_test)
+        X_train_tfidf_svd = embeddings.svd_fit(tfidf_sparse_train, n_components=n_comps)
+        X_test_tfidf_svd = embeddings.svd_transform(tfidf_sparse_test)
     except Exception as e:
         logging.warning("SVD failed; falling back to dense TF-IDF: %s", e)
-        X_train_svd = tfidf_sparse_train.toarray()
-        X_test_svd = tfidf_sparse_test.toarray()
+        X_train_tfidf_svd = tfidf_sparse_train.toarray()
+        X_test_tfidf_svd = tfidf_sparse_test.toarray()
+
+    # --- Optional: Word2Vec (if gensim available) ---
+    use_w2v = False
+    try:
+        import gensim  # noqa: F401
+        use_w2v = True
+    except Exception:
+        logging.info("gensim not installed; skipping Word2Vec embeddings")
+
+    X_train_w2v = X_test_w2v = None
+    if use_w2v:
+        try:
+            X_train_w2v = embeddings.embeddings_word2vec(X_train["Cleaned_data"])
+            X_test_w2v = embeddings.embeddings_word2vec_test_data(X_test["Cleaned_data"])
+        except Exception as e:
+            logging.warning("Word2Vec failed; skipping W2V models: %s", e)
+            use_w2v = False
+
+    # --- Optional: BERT (if transformers+torch available) ---
+    use_bert = False
+    try:
+        import transformers, torch  # noqa: F401
+        # simple guard to avoid very large inference by default
+        if len(X_train) <= 10000:
+            use_bert = True
+        else:
+            logging.info("Dataset large; skipping BERT for speed")
+    except Exception:
+        logging.info("transformers/torch not installed; skipping BERT embeddings")
+
+    X_train_bert = X_test_bert = None
+    if use_bert:
+        try:
+            X_train_bert = embeddings.embeddings_bert(X_train["Cleaned_data"])
+            X_test_bert = embeddings.embeddings_bert(X_test["Cleaned_data"])
+        except Exception as e:
+            logging.warning("BERT embedding failed; skipping BERT models: %s", e)
+            use_bert = False
 
     # Results DataFrames
     Results = pd.DataFrame(columns=[
@@ -134,47 +171,128 @@ def classification_process(file, fields, label, output_folder):
     modelling = Classification()
     modelling.set_output_folder(output_folder)
 
-    # Train models on SVD-reduced TF-IDF
     eval_models = []
+
+    # --- Train on TFIDF+SVD ---
     try:
         Results, validation_Results = modelling.logistic_regression(
-            X_train_svd, y_train.values, X_test_svd, y_test.values,
+            X_train_tfidf_svd, y_train.values, X_test_tfidf_svd, y_test.values,
             Results, validation_Results, model_name="Logistic_TFIDF_SVD"
-        ); eval_models.append("Logistic_TFIDF_SVD")
+        ); eval_models.append(("Logistic_TFIDF_SVD", "tfidf_svd"))
 
         Results, validation_Results = modelling.support_vector_machine(
-            X_train_svd, y_train.values, X_test_svd, y_test.values,
+            X_train_tfidf_svd, y_train.values, X_test_tfidf_svd, y_test.values,
             Results, validation_Results, model_name="SVM_TFIDF_SVD"
-        ); eval_models.append("SVM_TFIDF_SVD")
+        ); eval_models.append(("SVM_TFIDF_SVD", "tfidf_svd"))
 
         Results, validation_Results = modelling.random_forest_classifier(
-            X_train_svd, y_train.values, X_test_svd, y_test.values,
+            X_train_tfidf_svd, y_train.values, X_test_tfidf_svd, y_test.values,
             Results, validation_Results, model_name="RF_TFIDF_SVD"
-        ); eval_models.append("RF_TFIDF_SVD")
+        ); eval_models.append(("RF_TFIDF_SVD", "tfidf_svd"))
 
         Results, validation_Results = modelling.xgboost_classifier(
-            X_train_svd, y_train.values, X_test_svd, y_test.values,
+            X_train_tfidf_svd, y_train.values, X_test_tfidf_svd, y_test.values,
             Results, validation_Results, model_name="XGB_TFIDF_SVD"
-        ); eval_models.append("XGB_TFIDF_SVD")
+        ); eval_models.append(("XGB_TFIDF_SVD", "tfidf_svd"))
     except Exception as e:
-        logging.exception("Model training failed: %s", e)
+        logging.exception("TFIDF_SVD model training failed: %s", e)
+
+    # --- Train on W2V (optional) ---
+    if use_w2v and X_train_w2v is not None:
+        try:
+            Results, validation_Results = modelling.logistic_regression(
+                X_train_w2v, y_train.values, X_test_w2v, y_test.values,
+                Results, validation_Results, model_name="Logistic_W2V"
+            ); eval_models.append(("Logistic_W2V", "w2v"))
+
+            Results, validation_Results = modelling.support_vector_machine(
+                X_train_w2v, y_train.values, X_test_w2v, y_test.values,
+                Results, validation_Results, model_name="SVM_W2V"
+            ); eval_models.append(("SVM_W2V", "w2v"))
+        except Exception as e:
+            logging.exception("W2V model training failed: %s", e)
+
+    # --- Train on BERT (optional) ---
+    if use_bert and X_train_bert is not None:
+        try:
+            Results, validation_Results = modelling.logistic_regression(
+                X_train_bert, y_train.values, X_test_bert, y_test.values,
+                Results, validation_Results, model_name="Logistic_BERT"
+            ); eval_models.append(("Logistic_BERT", "bert"))
+
+            Results, validation_Results = modelling.support_vector_machine(
+                X_train_bert, y_train.values, X_test_bert, y_test.values,
+                Results, validation_Results, model_name="SVM_BERT"
+            ); eval_models.append(("SVM_BERT", "bert"))
+        except Exception as e:
+            logging.exception("BERT model training failed: %s", e)
 
     # Build eval details for confusion matrices and per-class metrics
     eval_details = []
-    for name in eval_models:
-        model_path = os.path.join(output_folder, f"{name.replace(' ','_')}_model.pkl")
+    for model_name, emb_tag in eval_models:
+        model_path = os.path.join(output_folder, f"{model_name.replace(' ','_')}_model.pkl")
         if not os.path.exists(model_path):
             continue
         try:
             model = joblib.load(model_path)
-            y_pred = model.predict(X_test_svd)
+            if emb_tag == "tfidf_svd":
+                y_pred = model.predict(X_test_tfidf_svd)
+            elif emb_tag == "w2v":
+                y_pred = model.predict(X_test_w2v)
+            else:  # bert
+                y_pred = model.predict(X_test_bert)
             eval_details.append({
-                "model_name": name,
+                "model_name": model_name,
                 "y_true": y_test.values,
                 "y_pred": y_pred
             })
         except Exception as e:
-            logging.warning("Prediction failed for %s: %s", name, e)
+            logging.warning("Prediction failed for %s: %s", model_name, e)
+
+    # Choose best model by highest CV mean_test_f1_weighted
+    best_summary = pd.DataFrame()
+    best_name = None
+    best_emb_tag = "tfidf_svd"
+    try:
+        if not Results.empty and "mean_test_f1_weighted" in Results.columns:
+            f1_series = pd.to_numeric(Results["mean_test_f1_weighted"], errors="coerce")
+            if f1_series.notna().any():
+                best_idx = f1_series.idxmax()
+                best_row = Results.loc[best_idx]
+                best_name = best_row["Model Name"]
+                best_params = best_row["params"]
+                best_cv_f1 = float(best_row["mean_test_f1_weighted"]) if pd.notna(best_row["mean_test_f1_weighted"]) else None
+                # find matching validation row for the same model
+                val_f1 = None
+                try:
+                    val_match = validation_Results[validation_Results["Model Name"] == best_name]
+                    if not val_match.empty:
+                        val_f1 = float(pd.to_numeric(val_match["validation_f1_weighted"], errors="coerce").iloc[0])
+                except Exception:
+                    pass
+                # infer embedding tag from best name
+                if "W2V" in best_name:
+                    best_emb_tag = "w2v"
+                elif "BERT" in best_name:
+                    best_emb_tag = "bert"
+                else:
+                    best_emb_tag = "tfidf_svd"
+
+                # Build compact UI summary and include user selections
+                best_summary = pd.DataFrame([{
+                    "Best Model Name": best_name,
+                    "Best Params": best_params,
+                    "CV mean_test_f1_weighted": best_cv_f1,
+                    "Validation f1_weighted": val_f1,
+                    "Total param combinations evaluated": getattr(modelling, "total_param_combinations", None),
+                    "Models trained": len(eval_models),
+                    "Input Columns": ", ".join(fields),
+                    "Target Column": label
+                }])
+                processing_logger["best_model_name"] = best_name
+                processing_logger["best_model_cv_f1_weighted"] = best_cv_f1
+    except Exception as e:
+        logging.warning("Failed to compute best model summary: %s", e)
 
     # Save outputs (excel) with confusion matrices and per-class metrics
     outputter = ClassificationOutput()
@@ -187,15 +305,40 @@ def classification_process(file, fields, label, output_folder):
     )
     customer_files = [os.path.basename(out_file)]
 
-    # Sample prediction file using best available model (first in list)
+    # Also add key artifacts to Downloads: best model .pkl and label encoder .pkl
+    if best_name:
+        best_model_file = f"{best_name.replace(' ','_')}_model.pkl"
+        best_model_path = os.path.join(output_folder, best_model_file)
+        if os.path.exists(best_model_path):
+            customer_files.append(os.path.basename(best_model_path))
+    label_pkl_path = os.path.join(output_folder, label_pkl_file_name)
+    if os.path.exists(label_pkl_path):
+        customer_files.append(os.path.basename(label_pkl_path))
+
+    # Optionally include embedding artifacts for TFIDF+SVD or W2V (if present)
+    emb_candidates = []
+    if best_name and "TFIDF" in best_name:
+        emb_candidates += ["tfidf_vectorizer_ngram1.pkl"]
+        # include any saved svd file
+        for f in os.listdir(output_folder):
+            if f.startswith("tfidf_svd_") and f.endswith(".pkl"):
+                emb_candidates.append(f)
+    if best_name and "W2V" in best_name:
+        emb_candidates += ["word2vec_model.pkl"]
+    for f in emb_candidates:
+        p = os.path.join(output_folder, f)
+        if os.path.exists(p):
+            customer_files.append(os.path.basename(p))
+
+    # Sample prediction file using the best model’s embedding
     try:
         sample_prediction_file_name = 'sample_predictions.csv'
-        if eval_models:
-            last_model_file = f"{eval_models[0].replace(' ','_')}_model.pkl"
+        if best_name:
+            best_model_file = f"{best_name.replace(' ','_')}_model.pkl"
             outputter.generate_test_prediction_excel(
                 X_test.reset_index(drop=True),
-                'tfidf_svd',
-                last_model_file,
+                best_emb_tag,  # 'tfidf_svd' | 'w2v' | 'bert'
+                best_model_file,
                 None,
                 label_pkl_file_name,
                 embeddings,
@@ -210,7 +353,10 @@ def classification_process(file, fields, label, output_folder):
 
     processing_logger["process_complete"] = True
     processing_logger["time_taken_sec"] = time.time() - start_time
-    return Results, customer_files, len(eval_models), processing_logger
+    processing_logger["total_param_combinations"] = getattr(modelling, "total_param_combinations", None)
+    summary_to_show = best_summary if not best_summary.empty else Results
+    # Keep returning processing_logger for logs, but UI will ignore it
+    return summary_to_show, customer_files, len(eval_models), processing_logger
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)

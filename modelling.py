@@ -37,6 +37,8 @@ class Classification:
     output_folder = None
 
     def __init__(self) -> None:
+        # track how many hyperparameter combinations were evaluated across all models
+        self.total_param_combinations = 0
         pass
 
     def set_output_folder(self, Output_folder):
@@ -56,6 +58,7 @@ class Classification:
             prec_w, rec_w, f1_w, _ = precision_recall_fscore_support(y_test, preds, average='weighted', zero_division=0)
             Results.loc[len(Results)] = [model_name, str(best_params), np.nan, np.nan, np.nan, np.nan]
             validation_Results.loc[len(validation_Results)] = [model_name, str(best_params), acc, f1_w, prec_w, rec_w, f1_w]
+            combos = 1
         else:
             cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
             scoring = {
@@ -78,6 +81,7 @@ class Classification:
             best = gs.best_estimator_
             best_params = gs.best_params_
             cvres = gs.cv_results_
+            combos = len(cvres['params'])
             bi = gs.best_index_
             mean_acc = cvres['mean_test_accuracy'][bi]
             mean_f1w = cvres['mean_test_f1_weighted'][bi]
@@ -93,6 +97,12 @@ class Classification:
         # persist model
         model_file = os.path.join(self.output_folder or '.', f"{model_name.replace(' ','_')}_model.pkl")
         joblib.dump(best, model_file)
+
+        # accumulate total combos evaluated
+        try:
+            self.total_param_combinations += int(combos)
+        except Exception:
+            pass
         return Results, validation_Results
 
     def logistic_regression(self, X, y, X_test, y_test, Results, validation_Results, model_name="LogisticRegression"):
