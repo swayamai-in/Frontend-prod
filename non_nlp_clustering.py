@@ -109,21 +109,46 @@ def non_nlp_clustering_process(file, fields, output_folder):
         # stored mapping in preprocess: {scaled_col: original_col}
         features.append(orig_col)
 
-    # Generate clustering output (ClusterOutput expects (data, results, output_result_file, fields))
-    summary = output.generate_clustering_output(data_clustered, Results, output_preprocess_file_path, list(fields))
+    # Generate clustering output (ClusterOutput expects (data, results, output_result_file, fields)).
+    # The generate_clustering_output method writes the Excel file but returns None, so return Results for the UI.
+    output.generate_clustering_output(data_clustered, Results, output_preprocess_file_path, list(fields))
+    try:
+        summary = Results.copy()
+    except Exception:
+        try:
+            summary = output.get_summary(Results)
+        except Exception:
+            summary = Results
 
-    # Get best model name and compute feature importance
-    best_model_name = summary.iloc[0]['Model Name'] if not summary.empty and 'Model Name' in summary.columns else None
+    # Get best model name and compute feature importance (use Results if summary is not a DF)
+    best_model_name = None
+    try:
+        if hasattr(summary, 'empty') and not summary.empty and 'Model Name' in summary.columns:
+            best_model_name = summary.iloc[0].get('Model Name')
+    except Exception:
+        pass
+
     model_pkl_filename, feature_importance = None, None
     if best_model_name:
-        model_pkl_filename, feature_importance = output.get_model_and_feature_importance(best_model_name, X, features, output_folder)
+        res = output.get_model_and_feature_importance(best_model_name, X, features, output_folder)
+        if res:
+            try:
+                model_pkl_filename, feature_importance = res
+            except Exception:
+                # unexpected shape, ignore
+                model_pkl_filename, feature_importance = None, None
 
-    customer_files = [output_file]
+    # Return the actual files written to output_folder so downloads work
+    customer_files = [os.path.basename(output_preprocess_file_path)]
+    # if there is an extra intended output file, include it if it exists
+    if os.path.exists(os.path.join(output_folder, output_file)):
+        customer_files.append(output_file)
 
     end_time = time.time()
     processing_logger["process_complete"] = True
     processing_logger["features_used_in_modelling"] = features
     processing_logger["preprocessing_complete"] = True
 
-    return summary, customer_files, processing_logger, len(Results)
+    # Normalized return order: (summary, customer_files, num_models, processing_logger)
+    return summary, customer_files, len(Results), processing_logger
 

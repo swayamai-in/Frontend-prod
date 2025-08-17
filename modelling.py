@@ -1,6 +1,7 @@
 # Core libraries
 import os
 import logging
+import traceback
 import numpy as np
 import joblib
 from sklearn.model_selection import GridSearchCV, StratifiedKFold
@@ -8,11 +9,15 @@ from sklearn.metrics import accuracy_score, f1_score, precision_recall_fscore_su
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
 from sklearn.ensemble import RandomForestClassifier
-from xgboost import XGBClassifier
+try:
+    from xgboost import XGBClassifier
+except Exception:
+    XGBClassifier = None
+    logging.warning("xgboost is not installed or failed to import; disabling xgboost_classifier.")
 import pandas as pd
-
-logging.getLogger(__name__)
-
+from sklearn.cluster import KMeans as SklearnKMeans, AgglomerativeClustering, DBSCAN, AffinityPropagation
+from sklearn.metrics import silhouette_score, calinski_harabasz_score, davies_bouldin_score
+from scipy import sparse as _sparse
 class ClusterModel:
     def __init__(self) -> None:
         pass
@@ -20,18 +25,154 @@ class ClusterModel:
     def check_skewness(self, labels):
         return pd.Series(labels).value_counts(normalize=True).to_dict()
 
-    # minimal stubs for clustering methods
-    def KMeans(self, *args, **kwargs):
-        raise NotImplementedError
+    def _calculate_scores(self, data, labels):
+        """Helper to calculate clustering scores, returns tuple of scores."""
+        try:
+            if len(np.unique(labels)) > 1:
+                sil = silhouette_score(data, labels)
+                cal = calinski_harabasz_score(data, labels)
+                dav = davies_bouldin_score(data, labels)
+                return sil, cal, dav
+        except Exception as e:
+            logging.warning(f"Could not calculate scores: {e}")
+        return np.nan, np.nan, np.nan
 
-    def agglomerative_clustering(self, *args, **kwargs):
-        raise NotImplementedError
+    def _to_dense(self, X):
+        return X.toarray() if _sparse.issparse(X) else np.asarray(X)
 
-    def dbscan(self, *args, **kwargs):
-        raise NotImplementedError
+    def KMeans(self, df, results, DM, reduced_embeddings, min_k, max_k, name_suffix: str = ""):
+        """Perform KMeans clustering for a range of k values."""
+        logging.info("Running KMeans clustering...")
+        re = self._to_dense(reduced_embeddings)
+        # ensure numeric ndarray and suitable shape
+        try:
+            re = np.asarray(re, dtype=float)
+        except Exception:
+            logging.warning("KMeans: could not coerce reduced_embeddings to float ndarray; attempting nan_to_num fallback")
+            try:
+                re = np.nan_to_num(np.asarray(re), nan=0.0, posinf=1e6, neginf=-1e6)
+            except Exception:
+                logging.exception("KMeans: failed to coerce embeddings to numeric array")
+                return df, results
 
-    def affinity_propagation(self, *args, **kwargs):
-        raise NotImplementedError
+        if re.ndim == 1:
+            re = re.reshape(-1, 1)
+
+        # replace inf/nan with finite numbers to avoid sklearn errors
+        if np.isnan(re).any() or np.isinf(re).any():
+            re = np.nan_to_num(re, nan=0.0, posinf=1e6, neginf=-1e6)
+
+        n_samples = re.shape[0]
+        max_possible_k = max(1, min(max_k, n_samples))
+        for k in range(min_k, max_possible_k + 1):
+            try:
+                if k <= 0 or k > n_samples:
+                    logging.warning(f"Skipping KMeans for k={k} due to dataset size")
+                    continue
+                logging.debug(f"KMeans: running k={k} on data shape={re.shape} dtype={re.dtype} nan_count={np.isnan(re).sum()} uniq_rows={np.unique(re, axis=0).shape[0] if re.size>0 else 0}")
+                model = SklearnKMeans(n_clusters=k, random_state=42, n_init=10)
+                labels = model.fit_predict(re)
+                sil, cal, dav = self._calculate_scores(re, labels)
+                skew = self.check_skewness(labels)
+                n_clusters = len(np.unique(labels))
+                model_name = f"KMeans (k={k}){(' ' + name_suffix) if name_suffix else ''}"
+                results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+                df[model_name] = labels
+            except Exception as e:
+                # Log full traceback and write a fallback results row with failure markers
+                logging.exception(f"KMeans failed for k={k}: {e}")
+                # Try a compatibility fallback with n_init='auto' (sklearn compatibility)
+                try:
+                    logging.debug(f"KMeans fallback: retrying k={k} with n_init='auto'")
+                    model = SklearnKMeans(n_clusters=k, random_state=42, n_init='auto')
+                    labels = model.fit_predict(re)
+                    sil, cal, dav = self._calculate_scores(re, labels)
+                    skew = self.check_skewness(labels)
+                    n_clusters = len(np.unique(labels))
+                    model_name = f"KMeans (k={k}){(' ' + name_suffix) if name_suffix else ''}"
+                    results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+                    df[model_name] = labels
+                    continue
+                except Exception as e2:
+                    logging.exception(f"KMeans fallback also failed for k={k}: {e2}")
+                # create fallback labels to keep dataframe shape consistent
+                try:
+                    fallback_labels = np.full(n_samples, -1, dtype=int)
+                    df[f"KMeans (k={k}){(' ' + name_suffix) if name_suffix else ''}"] = fallback_labels
+                except Exception:
+                    logging.exception("Failed to insert fallback labels for failed KMeans run")
+                # append a results row indicating failure (NaNs for scores)
+                model_name = f"KMeans (k={k}){(' ' + name_suffix) if name_suffix else ''}"
+                results.loc[len(results)] = [model_name, np.nan, np.nan, np.nan, 1, 0]
+        return df, results
+
+    def agglomerative_clustering(self, df, results, DM, reduced_embeddings, name_suffix: str = ""):
+        """Perform AgglomerativeClustering for a range of n_clusters."""
+        logging.info("Running Agglomerative clustering...")
+        re = self._to_dense(reduced_embeddings)
+        n_samples = re.shape[0]
+        max_k = min(15, max(2, n_samples))
+        for k in range(2, max_k + 1):  # Default range from 2 to min(15,n_samples)
+            try:
+                if k <= 0 or k > n_samples:
+                    logging.warning(f"Skipping Agglomerative for k={k} due to dataset size")
+                    continue
+                model = AgglomerativeClustering(n_clusters=k)
+                labels = model.fit_predict(re)
+                sil, cal, dav = self._calculate_scores(re, labels)
+                skew = self.check_skewness(labels)
+                n_clusters = len(np.unique(labels))
+                model_name = f"Agglomerative (k={k}){(' ' + name_suffix) if name_suffix else ''}"
+                results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+                df[model_name] = labels
+            except Exception as e:
+                logging.error(f"AgglomerativeClustering failed for k={k}: {e}")
+        return df, results
+
+    def dbscan(self, df, results, DM, reduced_embeddings, min_samples, name_suffix: str = ""):
+        """Perform DBSCAN clustering."""
+        logging.info("Running DBSCAN clustering...")
+        try:
+            re = self._to_dense(reduced_embeddings)
+            # Estimate eps using k-nearest distances
+            from sklearn.neighbors import NearestNeighbors
+            # ensure min_samples is valid relative to n_samples
+            n_samples = re.shape[0]
+            k = max(1, min(min_samples, max(1, n_samples - 1)))
+            nn = NearestNeighbors(n_neighbors=k)
+            nn.fit(re)
+            distances, _ = nn.kneighbors(re)
+            eps = float(np.mean(distances[:, -1])) if distances.size > 0 else 0.5
+
+            model = DBSCAN(eps=eps, min_samples=min_samples)
+            labels = model.fit_predict(re)
+            sil, cal, dav = self._calculate_scores(re, labels)
+            skew = self.check_skewness(labels)
+            unique_labels = set(labels)
+            n_clusters = len(unique_labels - {-1})  # exclude noise label
+            model_name = f"DBSCAN{(' ' + name_suffix) if name_suffix else ''}"
+            results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+            df[model_name] = labels
+        except Exception as e:
+            logging.error(f"DBSCAN failed: {e}")
+        return df, results
+
+    def affinity_propagation(self, df, results, DM, reduced_embeddings, name_suffix: str = ""):
+        """Perform AffinityPropagation clustering."""
+        logging.info("Running Affinity Propagation clustering...")
+        re = self._to_dense(reduced_embeddings)
+        try:
+            model = AffinityPropagation()
+            labels = model.fit_predict(re)
+            sil, cal, dav = self._calculate_scores(re, labels)
+            skew = self.check_skewness(labels)
+            n_clusters = len(np.unique(labels))
+            model_name = f"AffinityPropagation{(' ' + name_suffix) if name_suffix else ''}"
+            results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+            df[model_name] = labels
+        except Exception as e:
+            logging.error(f"AffinityPropagation failed: {e}")
+        return df, results
 
 class Classification:
     output_folder = None
@@ -139,6 +280,9 @@ class Classification:
         return self._evaluate_model_with_grid_search(model, param_grid, X, y, X_test, y_test, Results, validation_Results, model_name)
 
     def xgboost_classifier(self, X, y, X_test, y_test, Results, validation_Results, model_name="XGBoost"):
+        if XGBClassifier is None:
+            logging.warning("Skipping XGBoost: xgboost package not available.")
+            return Results, validation_Results
         model = XGBClassifier(
             objective='multi:softprob',
             eval_metric='mlogloss',
