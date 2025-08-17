@@ -35,9 +35,9 @@ def classification_process(file, fields, label, output_folder):
 
     pd.set_option('display.max_columns', None)
     _, file_extension = os.path.splitext(file)
-    if file_extension == ".csv":
+    if file_extension.lower() == ".csv":
         df = pd.read_csv(file)
-    elif file_extension in [".xls", ".xlsx"]:
+    elif file_extension.lower() in [".xls", ".xlsx"]:
         df = pd.read_excel(file)
     else:
         raise ValueError("Unsupported file type")
@@ -52,24 +52,20 @@ def classification_process(file, fields, label, output_folder):
 
     if df[label].nunique() < 2:
         processing_logger["number_of_classes_atleast2"] = False
-        logging.error("Need at least 2 classes")
-        return None
+        raise ValueError("Need at least 2 classes")
 
     value_counts = df[label].value_counts()
     filtered_value_counts = value_counts[value_counts < 30]
-
     if filtered_value_counts.any():
         processing_logger["class_with_lessthan_30sample_before_preprocessing"] = True
         processing_logger["classes_dropped_before_preprocessing"] = filtered_value_counts.to_dict()
-        # continue but warn
 
     if df[label].nunique() < 2:
         processing_logger["number_of_classes_atleast2"] = False
-        logging.error("Need at least 2 classes after filtering")
-        return None
+        raise ValueError("Need at least 2 classes after filtering")
 
     num_rows = df.shape[0]
-    text_preproc = TextPreprocess()  # class in preprocess.py
+    text_preproc = TextPreprocess()
     selected_columns = [label]
     df = text_preproc.preprocess_text(df, 'concatendated_fields', selected_columns)
     processing_logger["preprocessing_complete"] = True
@@ -80,15 +76,13 @@ def classification_process(file, fields, label, output_folder):
 
     value_counts = df[label].value_counts()
     filtered_value_counts = value_counts[value_counts < 30]
-
     if filtered_value_counts.any():
         processing_logger["class_with_lessthan_30sample_post_preprocessing"] = True
         processing_logger["classes_dropped_post_preprocessing"] = filtered_value_counts.to_dict()
 
     if df[label].nunique() < 2:
         processing_logger["number_of_classes_atleast2"] = False
-        logging.error("Need at least 2 classes after preprocessing")
-        return None
+        raise ValueError("Need at least 2 classes after preprocessing")
 
     # label encoding
     label_pkl_file_name = "label_encoder.pkl"
@@ -100,7 +94,6 @@ def classification_process(file, fields, label, output_folder):
     # Prepare training/testing data
     X = df[[*fields, "Cleaned_data"]]
     y = df["label_col_encoded"]
-    # stratify if possible
     stratify = y if y.nunique() > 1 and all(y.value_counts() >= 2) else None
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=stratify)
 
@@ -108,8 +101,12 @@ def classification_process(file, fields, label, output_folder):
     embeddings.set_output_folder(output_folder)
 
     # TF-IDF sparse + SVD reduction
-    tfidf_sparse_train = embeddings.embeddings_tfidf(X_train["Cleaned_data"], ngram=1, sparse_return=True, max_features=200000, min_df=2, max_df=0.95)
-    tfidf_sparse_test = embeddings.embeddings_tfidf_test_data(X_test["Cleaned_data"], sparse_return=True)
+    tfidf_sparse_train = embeddings.embeddings_tfidf(
+        X_train["Cleaned_data"], ngram=1, sparse_return=True, max_features=200000, min_df=2, max_df=0.95
+    )
+    tfidf_sparse_test = embeddings.embeddings_tfidf_test_data(
+        X_test["Cleaned_data"], sparse_return=True
+    )
 
     # choose components adaptively
     n_comps = 300
@@ -127,7 +124,6 @@ def classification_process(file, fields, label, output_folder):
         "mean_test_accuracy", "mean_test_f1_weighted",
         "mean_test_precision_weighted", "mean_test_recall_weighted"
     ])
-
     validation_Results = pd.DataFrame(columns=[
         "Model Name", "params",
         "validation_accuracy", "validation_f1_weighted",
@@ -143,24 +139,23 @@ def classification_process(file, fields, label, output_folder):
     try:
         Results, validation_Results = modelling.logistic_regression(
             X_train_svd, y_train.values, X_test_svd, y_test.values,
-            Results, validation_Results, model_name="Logistic_TFIDF_SVD")
-        eval_models.append("Logistic_TFIDF_SVD")
+            Results, validation_Results, model_name="Logistic_TFIDF_SVD"
+        ); eval_models.append("Logistic_TFIDF_SVD")
 
         Results, validation_Results = modelling.support_vector_machine(
             X_train_svd, y_train.values, X_test_svd, y_test.values,
-            Results, validation_Results, model_name="SVM_TFIDF_SVD")
-        eval_models.append("SVM_TFIDF_SVD")
+            Results, validation_Results, model_name="SVM_TFIDF_SVD"
+        ); eval_models.append("SVM_TFIDF_SVD")
 
         Results, validation_Results = modelling.random_forest_classifier(
             X_train_svd, y_train.values, X_test_svd, y_test.values,
-            Results, validation_Results, model_name="RF_TFIDF_SVD")
-        eval_models.append("RF_TFIDF_SVD")
+            Results, validation_Results, model_name="RF_TFIDF_SVD"
+        ); eval_models.append("RF_TFIDF_SVD")
 
-        # Optional: XGBoost on SVD features
         Results, validation_Results = modelling.xgboost_classifier(
             X_train_svd, y_train.values, X_test_svd, y_test.values,
-            Results, validation_Results, model_name="XGB_TFIDF_SVD")
-        eval_models.append("XGB_TFIDF_SVD")
+            Results, validation_Results, model_name="XGB_TFIDF_SVD"
+        ); eval_models.append("XGB_TFIDF_SVD")
     except Exception as e:
         logging.exception("Model training failed: %s", e)
 
@@ -190,8 +185,6 @@ def classification_process(file, fields, label, output_folder):
         eval_details=eval_details,
         class_names=class_names
     )
-
-    # Collect downloadable outputs
     customer_files = [os.path.basename(out_file)]
 
     # Sample prediction file using best available model (first in list)
@@ -217,13 +210,9 @@ def classification_process(file, fields, label, output_folder):
 
     processing_logger["process_complete"] = True
     processing_logger["time_taken_sec"] = time.time() - start_time
-    # Return a tuple so the Flask UI can normalize it
     return Results, customer_files, len(eval_models), processing_logger
 
 if __name__ == "__main__":
-    # quick local run example (adjust paths/fields)
     logging.basicConfig(level=logging.INFO)
-    # classification_process('data.csv', ['text_column'], 'label', 'output')
-    pass
 
 
