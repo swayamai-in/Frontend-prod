@@ -200,7 +200,15 @@ def run_job():
     except Exception:
         summary_html = str(summary)
 
-    return render_template('results.html', summary_html=summary_html, download_files=download_files, job_id=job_id, num_models=num_models)
+    return render_template(
+        'results.html',
+        summary_html=summary_html,
+        download_files=download_files,
+        job_id=job_id,
+        num_models=num_models,
+        show_processing_log=False  # hide processing log section
+        # processing_logger not passed
+    )
 
 
 @app.route('/download/<job_id>/<path:filename>')
