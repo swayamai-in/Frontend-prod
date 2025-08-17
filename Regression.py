@@ -19,8 +19,8 @@ from output import NLPRegressionOutput, NonNLPRegressionOutput
 def regression_process(file, fields, target, output_folder):
     start_time = time.time()
     summary = None
-    customer_files =[]
-    num_models =0
+    customer_files = []
+    num_models = 0
     feature_importance = None
 
     processing_logger = {
@@ -30,7 +30,7 @@ def regression_process(file, fields, target, output_folder):
         "row_with_missing_target_dropped": 0,
         "duplicate_input_rows_dropped": 0,
         "num_catg_cols_present": 0,
-        "textual_cols":[],
+        "textual_cols": [],
         "features": [],
         "feature_importance": None
     }
@@ -45,21 +45,21 @@ def regression_process(file, fields, target, output_folder):
     else:
         raise ValueError("Unsupported file format")
 
-    num_rows = Data.shape[0]
+    initial_rows = Data.shape[0]
 
     Data = Data.dropna(subset=[target])
-    processing_logger["row_with_missing_target_dropped"] = num_rows - Data.shape[0]
+    processing_logger["row_with_missing_target_dropped"] = initial_rows - Data.shape[0]
 
+    before_dup = Data.shape[0]
     Data = Data.drop_duplicates(subset=[*fields, target])
-
-    num_rows = Data.shape[0]
-    processing_logger["duplicate_input_rows_dropped"] = num_rows - Data.shape[0]
+    processing_logger["duplicate_input_rows_dropped"] = before_dup - Data.shape[0]
 
     Data.reset_index(drop=True, inplace=True)
 
-    train_df, test_df = train_test_split(Data[*fields, target], test_size=0.2, random_state=42)
+    train_df, test_df = train_test_split(Data[[*fields, target]], test_size=0.2, random_state=42)
 
-    Results = pd.DataFrame(columns=["Model Name", "best_params", "validation_mean_squared_error", "validation_mean_absolute_error","validation_r2_score"])
+    Results = pd.DataFrame(columns=["Model Name", "best_params", "validation_mean_squared_error", "validation_mean_absolute_error", "validation_r2_score"])
+    Validation_Results = {}  # initialize validation container
 
     modelling = Regression()
     modelling.set_output_folder(output_folder)
@@ -75,9 +75,8 @@ def regression_process(file, fields, target, output_folder):
         target_aligned = test_df.loc[preprocessed_test_data.index, target]
         test_df_processed = pd.concat([preprocessed_test_data, target_aligned], axis=1)
     else:
-        test_df_processed = test_df
+        test_df_processed = test_df.copy()
 
-    
     features = []
     if numerical_cols_scaled:
         processing_logger["num_catg_cols_present"] = True
@@ -98,57 +97,65 @@ def regression_process(file, fields, target, output_folder):
                 features.append(categorical_cols_encoded[numerical_cols_scaled[feature]])
             else:
                 features.append(numerical_cols_scaled[feature])
-        
+
         processing_logger["features"] = features
+
     processing_logger["textual_cols"] = textual_cols
+
+    # NLP branch
     if textual_cols:
-        train_df_processed["concatenated_fields"] = train_df_processed[textual_cols].agg(" ".join, axis=1)  
+        # create concatenated text field
+        train_df_processed["concatenated_fields"] = train_df_processed[textual_cols].agg(" ".join, axis=1)
         test_df_processed["concatenated_fields"] = test_df_processed[textual_cols].agg(" ".join, axis=1)
 
-        num_rows = train_df_processed.shape[0]
+        num_rows_before_text = train_df_processed.shape[0]
         text_preprocess = TextPreprocess()
-        selected_columns = [*(list(numerical_cols_scaled.keys())), target]
+        selected_columns = [*(list(numerical_cols_scaled.keys()) if numerical_cols_scaled else []), target]
 
         train_df_processed = text_preprocess.preprocess_text(train_df_processed, selected_columns, "concatenated_fields")
         train_df_processed = train_df_processed.drop_duplicates(subset=["Cleaned_data", target])
-        processing_logger["num_rows_dropped_in_text_preprocessing"] = num_rows - Data.shape[0]
+        processing_logger["num_rows_dropped_in_text_preprocessing"] = num_rows_before_text - train_df_processed.shape[0]
 
-        selected_columns =[*features, *textual_cols, *(list(numerical_cols_scaled.keys())), target]
+        selected_columns = [*features, *textual_cols, *(list(numerical_cols_scaled.keys()) if numerical_cols_scaled else []), target]
         test_df_processed = text_preprocess.preprocess_text(test_df_processed, selected_columns, "concatenated_fields")
         test_df_processed = test_df_processed.drop_duplicates(subset=["Cleaned_data", target])
-        processing_logger["preprocess_complete"] = True
+        processing_logger["preprocessing_complete"] = True
 
         embeddings = TextEmbeddings()
         embeddings.set_output_folder(output_folder)
 
-        tfidf_1gram_train = embeddings.embeddings_tfidf(train_df_processed["Cleaned_data"], ngram_range=(1, 1))
-        tfidf_1gram_test = embeddings.embeddings_tfidf_test_data(test_df_processed["Cleaned_data"], ngram_range=(1, 1))
+        tfidf_1gram_train = embeddings.embeddings_tfidf(train_df_processed["Cleaned_data"], ngram_range=(1, 1)).toarray()
+        tfidf_1gram_test = embeddings.embeddings_tfidf_test_data(test_df_processed["Cleaned_data"], ngram_range=(1, 1)).toarray()
 
-        tfidf_1gram_train = tfidf_1gram_train.toarray()
-        tfidf_1gram_test = tfidf_1gram_test.toarray()
-
-        w2v_train = embeddings.embeddings_word2vec(train_df_processed["Cleaned_data"])
-        w2v_test = embeddings.embeddings_word2vec_test_data(test_df_processed["Cleaned_data"])
-
-        w2v_train = w2v_train.toarray()
-        w2v_test = w2v_test.toarray()
+        w2v_train = embeddings.embeddings_word2vec(train_df_processed["Cleaned_data"]).toarray()
+        w2v_test = embeddings.embeddings_word2vec_test_data(test_df_processed["Cleaned_data"]).toarray()
 
         bert_train = embeddings.embeddings_bert(train_df_processed["Cleaned_data"])
         bert_test = embeddings.embeddings_bert(test_df_processed["Cleaned_data"])
-        
+
+        # ensure bert arrays are numpy arrays
+        try:
+            bert_train = bert_train.toarray()
+            bert_test = bert_test.toarray()
+        except Exception:
+            bert_train = np.asarray(bert_train)
+            bert_test = np.asarray(bert_test)
+
         if numerical_cols_scaled:
-           tfidf_1gram_train = np.concatenate((tfidf_1gram_train, train_df_processed[list(numerical_cols_scaled.keys())].values), axis=1)
-           tfidf_1gram_test = np.concatenate((tfidf_1gram_test, test_df_processed[list(numerical_cols_scaled.keys())].values), axis=1)
+           num_cols = list(numerical_cols_scaled.keys())
+           tfidf_1gram_train = np.concatenate((tfidf_1gram_train, train_df_processed[num_cols].values), axis=1)
+           tfidf_1gram_test = np.concatenate((tfidf_1gram_test, test_df_processed[num_cols].values), axis=1)
 
-           w2v_train = np.concatenate((w2v_train, train_df_processed[list(numerical_cols_scaled.keys())].values), axis=1)
-           w2v_test = np.concatenate((w2v_test, test_df_processed[list(numerical_cols_scaled.keys())].values), axis=1)
+           w2v_train = np.concatenate((w2v_train, train_df_processed[num_cols].values), axis=1)
+           w2v_test = np.concatenate((w2v_test, test_df_processed[num_cols].values), axis=1)
 
-           bert_train = np.concatenate((bert_train, train_df_processed[list(numerical_cols_scaled.keys())].values), axis=1)
-           bert_test = np.concatenate((bert_test, test_df_processed[list(numerical_cols_scaled.keys())].values), axis=1)
+           bert_train = np.concatenate((bert_train, train_df_processed[num_cols].values), axis=1)
+           bert_test = np.concatenate((bert_test, test_df_processed[num_cols].values), axis=1)
 
         y_train = train_df_processed[target]
         y_test = test_df_processed[target]
 
+        # Run a set of models for each embedding (Validation_Results is passed through)
         Results, Validation_Results = modelling.linear_regression(
             Results,
             Validation_Results,
@@ -209,6 +216,7 @@ def regression_process(file, fields, target, output_folder):
             model_name="bayesian_ridge_regressor_tfidf"
         )
 
+        # word2vec models
         Results, Validation_Results = modelling.linear_regression(
             Results,
             Validation_Results,
@@ -227,16 +235,6 @@ def regression_process(file, fields, target, output_folder):
             w2v_test,
             y_test,
             model_name="decision_tree_regressor_w2v"
-        )
-
-        Results, Validation_Results = modelling.bayesian_ridge_regressor(
-            Results,
-            Validation_Results,
-            w2v_train,
-            y_train,
-            w2v_test,
-            y_test,
-            model_name="bayesian_ridge_regressor_w2v"
         )
 
         Results, Validation_Results = modelling.random_forest_regressor(
@@ -279,6 +277,7 @@ def regression_process(file, fields, target, output_folder):
             model_name="bayesian_ridge_regressor_w2v"
         )
 
+        # bert models
         Results, Validation_Results = modelling.linear_regression(
             Results,
             Validation_Results,
@@ -297,16 +296,6 @@ def regression_process(file, fields, target, output_folder):
             bert_test,
             y_test,
             model_name="decision_tree_regressor_bert"
-        )
-
-        Results, Validation_Results = modelling.bayesian_ridge_regressor(
-            Results,
-            Validation_Results,
-            bert_train,
-            y_train,
-            bert_test,
-            y_test,
-            model_name="bayesian_ridge_regressor_bert"
         )
 
         Results, Validation_Results = modelling.random_forest_regressor(
@@ -339,204 +328,209 @@ def regression_process(file, fields, target, output_folder):
             model_name="support_vector_regressor_bert"
         )
 
+        # Output for NLP models
         output = NLPRegressionOutput()
-        output_result_file =os.path.join(output_folder, "regression_results.csv")
+        output_result_file = os.path.join(output_folder, "regression_results.csv")
         summary, model_pkl_file_name, embedding_name = output.generate_regression_excel_output(
             Results, Validation_Results, output_result_file
         )
 
-        if "tfidf1gram" in embedding_name:
-            embedding_pkl_file_name = "tfidf_vectorizer_ngram1.pkl"
-        elif "w2v" in embedding_name:
-            embedding_pkl_file_name = "word2vec_model.pkl"
-
-        elif "bert" in embedding_name:
-            embedding_pkl_file_name = "bert_model.pkl"
-
+        # choose embedding file name based on embedding_name
+        embedding_pkl_file_name = None
+        if embedding_name:
+            if "tfidf1gram" in embedding_name:
+                embedding_pkl_file_name = "tfidf_vectorizer_ngram1.pkl"
+            elif "w2v" in embedding_name:
+                embedding_pkl_file_name = "word2vec_model.pkl"
+            elif "bert" in embedding_name:
+                embedding_pkl_file_name = "bert_model.pkl"
 
         sample_prediction_file_name = "sample_prediction.csv"
         output.generate_test_prediction_excel(
-            test_df_processed,embedding_name,model_pkl_file_name,embedding_pkl_file_name,embeddings,numerical_cols_scaled,textual_cols,features,target,output_folder,sample_prediction_file_name,)
-        
-        
+            test_df_processed, embedding_name, model_pkl_file_name, embedding_pkl_file_name, embeddings, numerical_cols_scaled, textual_cols, features, target, output_folder, sample_prediction_file_name,
+        )
+
+    # Numerical-only branch (no textual columns)
+    if numerical_cols_scaled and not textual_cols:
+        train_data = train_df_processed[list(numerical_cols_scaled.keys())]
+        train_target = train_df_processed[target].values
+
+        test_data = test_df_processed[list(numerical_cols_scaled.keys())]
+        test_target = test_df_processed[target].values
+
+        Results, Validation_Results = modelling.decision_tree_regressor(
+            Results,
+            Validation_Results,
+            train_data,
+            train_target,
+            test_data,
+            test_target,
+            model_name="decision_tree_regressor_numerical"
+        )
+
+        Results, Validation_Results = modelling.random_forest_regressor(
+            Results,
+            Validation_Results,
+            train_data,
+            train_target,
+            test_data,
+            test_target,
+            model_name="random_forest_regressor_numerical"
+        )
+
+        Results, Validation_Results = modelling.support_vector_regressor(
+            Results,
+            Validation_Results,
+            train_data,
+            train_target,
+            test_data,
+            test_target,
+            model_name="support_vector_regressor_numerical"
+        )
+
+        Results, Validation_Results = modelling.xgboost_regressor(
+            Results,
+            Validation_Results,
+            train_data,
+            train_target,
+            test_data,
+            test_target,
+            model_name="xgboost_regressor_numerical"
+        )
+
+        Results, Validation_Results = modelling.bayesian_ridge_regressor(
+            Results,
+            Validation_Results,
+            train_data,
+            train_target,
+            test_data,
+            test_target,
+            model_name="bayesian_ridge_regressor_numerical"
+        )
+
+        num_models = Results.shape[0]
+        output = NonNLPRegressionOutput()
+        output_result_file = os.path.join(output_folder, "regression_results_numerical.csv")
+        summary, model_pkl_file_name, embedding_name = output.generate_regression_excel_output(
+            Results, Validation_Results, output_result_file
+        )
+        feature_importance = output.generate_feature_importance(features, output_folder, model_pkl_file_name)
+
+        # Generate SHAP values
+        shap_values = output.generate_shap_values(train_data, model_pkl_file_name, output_folder)
+
+        sample_prediction_file_name = "sample_prediction_numerical.csv"
+        output.generate_test_prediction_excel(
+            test_df_processed, model_pkl_file_name, numerical_cols_scaled, features, target, output_folder, sample_prediction_file_name
+        )
+
+    # Prepare deployment artifacts depending on which data types present
+    try:
+        if textual_cols and numerical_cols_scaled:
+            copy_deployment_collaterals(model="Mixed Regression", output_folder=output_folder)
+            preprocess_script = "preprocess.py"
+            output_preprocess_script = os.path.join(output_folder, preprocess_script)
+            shutil.copy(preprocess_script, output_preprocess_script)
+            config = configparser.ConfigParser()
+
+            config["DEFAULT"] = {}
+            config["DEFAULT"]["embedding_name"] = embedding_name if 'embedding_name' in locals() else ""
+            config["DEFAULT"]["model_pkl_file_name"] = model_pkl_file_name
+            config["DEFAULT"]["embedding_pkl_file_name"] = embedding_pkl_file_name if 'embedding_pkl_file_name' in locals() else ""
+            config["DEFAULT"]["cols"] = ", ".join(fields)
+            config["DEFAULT"]["encoding_pkl_file_name"] = encoding_pkl_file_name
+            config["DEFAULT"]['imputer_pkl_file_name'] = imputer_pkl_file_name
+            config["DEFAULT"]["scaler_pkl_file_name"] = scaler_pkl_file_name
+            config["DEFAULT"]["features"] = ", ".join(features)
+            config["DEFAULT"]["datetime_cols"] = ", ".join(list(datetime_cols.values())) if datetime_cols else ""
+            config["DEFAULT"]["string_to_num_cols"] = ", ".join(list(string_to_num_cols.values())) if string_to_num_cols else ""
+            config["DEFAULT"]["numerical_cols"] = ", ".join(list(numerical_cols_scaled.values())) if numerical_cols_scaled else ""
+            config["DEFAULT"]["Regression_type"] = "Mixed Regression"
+
+            config_file = "ssmp.conf"
+            output_config_file = os.path.join(output_folder, config_file)
+            with open(output_config_file, "w") as config_file:
+                config.write(config_file)
+
+            customer_files = [
+                'deployment.py',
+                'requirements.txt',
+                model_pkl_file_name,
+                embedding_pkl_file_name,
+                preprocess_script,
+                encoding_pkl_file,
+                imputer_pkl_file,
+                scaler_pkl_file,
+                sample_prediction_file_name,
+                config_file,
+            ]
+        elif textual_cols:
+            copy_deployment_collaterals(model="NLP Regression", output_folder=output_folder)
+            preprocess_script = "preprocess.py"
+            output_preprocess_script = os.path.join(output_folder, preprocess_script)
+            shutil.copy(preprocess_script, output_preprocess_script)
+
+            config = configparser.ConfigParser()
+            config["DEFAULT"] = {}
+            config["DEFAULT"]["embedding_name"] = embedding_name if 'embedding_name' in locals() else ""
+            config["DEFAULT"]["model_pkl_file_name"] = model_pkl_file_name
+            config["DEFAULT"]["embedding_pkl_file_name"] = embedding_pkl_file_name if 'embedding_pkl_file_name' in locals() else ""
+            config["DEFAULT"]["cols"] = ", ".join(fields)
+            config["DEFAULT"]["Regression_type"] = "NLP"
+
+            config_file = "ssmp.conf"
+            output_config_file = os.path.join(output_folder, config_file)
+            with open(output_config_file, "w") as config_file:
+                config.write(config_file)
+
+            customer_files = [
+                'deployment.py',
+                'requirements.txt',
+                model_pkl_file_name,
+                embedding_pkl_file_name,
+                preprocess_script,
+                sample_prediction_file_name,
+                config_file,
+            ]
         elif numerical_cols_scaled:
-            train_data = train_df_processed[list(numerical_cols_scaled.keys())]
-            train_target = train_df_processed[target].values
-        
-            test_data = test_df_processed[list(numerical_cols_scaled.keys())]
-            test_target = test_df_processed[target].values
+            copy_deployment_collaterals(model="NON NLP Regression", output_folder=output_folder)
+            config = configparser.ConfigParser()
+            config["DEFAULT"] = {}
 
-            Results, Validation_Results = modelling.decision_tree_regressor(
-                Results,
-                Validation_Results,
-                train_data,
-                train_target,
-                test_data,
-                test_target,
-                model_name="decision_tree_regressor_numerical"
-            )
-        
-            Results, Validation_Results = modelling.random_forest_regressor(
-                Results,
-                Validation_Results,
-                train_data,
-                train_target,
-                test_data,
-                test_target,
-                model_name="random_forest_regressor_numerical"
-            )
-        
-            Results, Validation_Results = modelling.support_vector_regressor(
-                Results,
-                Validation_Results,
-                train_data,
-                train_target,
-                test_data,
-                test_target,
-                model_name="support_vector_regressor_numerical"
-            )
+            config["DEFAULT"]["model_pkl_file_name"] = model_pkl_file_name
+            config["DEFAULT"]["encoding_pkl_file_name"] = encoding_pkl_file_name
+            config["DEFAULT"]["imputer_pkl_file_name"] = imputer_pkl_file_name
+            config["DEFAULT"]["scaler_pkl_file_name"] = scaler_pkl_file_name
+            config["DEFAULT"]["features"] = ", ".join(features)
+            config["DEFAULT"]["datetime_cols"] = ", ".join(list(datetime_cols.values())) if datetime_cols else ""
+            config["DEFAULT"]["string_to_num_cols"] = ", ".join(list(string_to_num_cols.values())) if string_to_num_cols else ""
+            config["DEFAULT"]["numerical_cols"] = ", ".join(list(numerical_cols_scaled.values())) if numerical_cols_scaled else ""
+            config["DEFAULT"]["Regression_type"] = "NON NLP"
 
-            Results, Validation_Results = modelling.xgboost_regressor(
-                Results,
-                Validation_Results,
-                train_data,
-                train_target,
-                test_data,
-                test_target,
-                model_name="xgboost_regressor_numerical"
-            )
+            config_file = "ssmp.conf"
+            output_config_file = os.path.join(output_folder, config_file)
+            with open(output_config_file, "w") as config_file:
+                config.write(config_file)
 
-            Results, Validation_Results = modelling.bayesian_ridge_regressor(
-                Results,
-                Validation_Results,
-                train_data,
-                train_target,
-                test_data,
-                test_target,
-                model_name="bayesian_ridge_regressor_numerical"
-            )
-        
-            num_models = Results.shape[0]
-            output = NonNLPRegressionOutput()
-            output_result_file = os.path.join(output_folder, "regression_results_numerical.csv")
-            summary, model_pkl_file_name, embedding_name = output.generate_regression_excel_output(
-                Results, Validation_Results, output_result_file
-            )
-            feature_importance = output.generate_feature_importance(features, output_folder, model_pkl_file_name)
+            customer_files = [
+                'deployment.py',
+                'requirements.txt',
+                model_pkl_file_name,
+                encoding_pkl_file_name,
+                imputer_pkl_file_name,
+                scaler_pkl_file_name,
+                sample_prediction_file_name,
+                config_file,
+            ]
+    except Exception:
+        logging.warning("Skipping deployment collateral creation due to missing artifacts or error.")
+        logging.debug(traceback.format_exc())
 
-            # Generate SHAP values
-            shap_values = output.generate_shap_values(train_data, model_pkl_file_name, output_folder)
+    processing_logger["process_complete"] = True
+    processing_logger["feature_importance"] = feature_importance
 
-            sample_prediction_file_name = "sample_prediction_numerical.csv"
-            output.generate_test_prediction_excel(
-                test_df_processed,  model_pkl_file_name, numerical_cols_scaled, features, target, output_folder, sample_prediction_file_name
-            )
-            
+    end_time = time.time()
+    logging.info(f"Regression process completed in {end_time - start_time} seconds.")
 
-            if textual_cols and numerical_cols_scaled:
-                copy_deployment_collaterals(model="Mixed Regression", output_folder=output_folder)
-                preprocess_script = "preprocess.py"
-                output_preprocess_script = os.path.join(output_folder, preprocess_script)
-                shutil.copy(preprocess_script, output_preprocess_script)
-                config = configparser.ConfigParser()
+    return summary, customer_files, len(Results), processing_logger
 
-                config["DEFAULT"] = {}
-                config["DEFAULT"]["embedding_name"] = embedding_name
-                config["DEFAULT"]["model_pkl_file_name"] = model_pkl_file_name
-                config["DEFAULT"]["embedding_pkl_file_name"] = embedding_pkl_file_name
-                config["DEFAULT"]["cols"] = ", ".join(fields)
-                config["DEFAULT"]["encoding_pkl_file_name"] = encoding_pkl_file_name
-                config["DEFAULT"]['imputer_pkl_file_name'] = imputer_pkl_file_name
-                config["DEFAULT"]["scaler_pkl_file_name"] = scaler_pkl_file_name
-                config["DEFAULT"]["features"] = ", ".join(features)
-                config["DEFAULT"]["datetime_cols"] = ", ".join(list(datetime_cols.values()))
-                config["DEFAULT"]["string_to_num_cols"] = ", ".join(list(string_to_num_cols.values()))
-                config["DEFAULT"]["numerical_cols"] = ", ".join(list(numerical_cols_scaled.values()))
-                config["DEFAULT"]["Regression_type"] = "Mixed Regression"
-
-                config_file = "ssmp.conf"
-                output_config_file = os.path.join(output_folder, config_file)
-                with open(output_config_file, "w") as config_file:
-                    config.write(config_file)
-
-                customer_files = [
-                    'deployment.py',
-                    requirements.txt',
-                    model_pkl_file_name,
-                    embedding_pkl_file_name,
-                    preprocess_script,
-                    encoding_pkl_file,
-                    imputer_pkl_file,
-                    scaler_pkl_file,
-                    sample_prediction_file_name,
-                    config_file,
-                ]
-            elif textual_cols:
-                copy_deployment_collaterals(model="NLP Regression", output_folder=output_folder)
-                preprocess_script = "preprocess.py"
-                output_preprocess_script = os.path.join(output_folder, preprocess_script)
-                shutil.copy(preprocess_script, output_preprocess_script)
-
-                config = configparser.ConfigParser()
-                config["DEFAULT"] = {}
-                config["DEFAULT"]["embedding_name"] = embedding_name
-                config["DEFAULT"]["model_pkl_file_name"] = model_pkl_file_name
-                config["DEFAULT"]["embedding_pkl_file_name"] = embedding_pkl_file_name
-                config["DEFAULT"]["cols"] = ", ".join(fields)
-                config["DEFAULT"]["Regression_type"] = "NLP"
-
-                config_file = "ssmp.conf"
-                output_config_file = os.path.join(output_folder, config_file)
-                with open(output_config_file, "w") as config_file:
-                    config.write(config_file)
-
-                customer_files = [
-                    'deployment.py',
-                    'requirements.txt',
-                    model_pkl_file_name,
-                    embedding_pkl_file_name,
-                    preprocess_script,
-                   
-                    sample_prediction_file_name,
-                    config_file,
-                ]
-            elif numerical_cols_scaled:
-
-                copy_deployment_collaterals(model="NON NLP Regression", output_folder=output_folder)
-                config = configparser.ConfigParser()
-                config["DEFAULT"] = {}
-              
-                config["DEFAULT"]["model_pkl_file_name"] = model_pkl_file_name
-                config["DEFAULT"]["encoding_pkl_file_name"] = encoding_pkl_file_name
-                config["DEFAULT"]["imputer_pkl_file_name"] = imputer_pkl_file_name
-                config["DEFAULT"]["scaler_pkl_file_name"] = scaler_pkl_file_name
-                config["DEFAULT"]["features"] = ", ".join(features)
-                config["DEFAULT"]["datetime_cols"] = ", ".join(list(datetime_cols.values()))
-                config["DEFAULT"]["string_to_num_cols"] = ", ".join(list(string_to_num_cols.values()))
-                config["DEFAULT"]["numerical_cols"] = ", ".join(list(numerical_cols_scaled.values()))
-                config["DEFAULT"]["Regression_type"] = "NON NLP"
-
-                config_file = "ssmp.conf"
-                output_config_file = os.path.join(output_folder, config_file)
-                with open(output_config_file, "w") as config_file:
-                    config.write(config_file)
-
-                customer_files = [
-                    'deployment.py',
-                    'requirements.txt',
-                    model_pkl_file_name,
-                    encoding_pkl_file_name,
-                    imputer_pkl_file_name,
-                    scaler_pkl_file_name,
-                    sample_prediction_file_name,
-                    config_file,
-                ]
-            
-            processing_logger["process_complete"] = True
-            processing_logger["feature_importance"] = feature_importance
-        
-            end_time = time.time()
-            logging.info(f"Regression process completed in {end_time - start_time} seconds.")
-        
-            return summary, customer_files, len(Results), processing_logger
-    
