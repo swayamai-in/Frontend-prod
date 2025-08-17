@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{% block title %}SwayamAI{% endblock %}</title>
+
+  <!-- Tailwind CDN for utility-first styling (enable class-based dark mode) -->
+  <script>tailwind = window.tailwind || {}; tailwind.config = { darkMode: 'class' }</script>
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Bootstrap 5 CSS (CDN) -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <!-- Bootstrap Icons -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+  <!-- Choices.js for enhanced selects -->
+  <!-- Local Choices styles (bundled) -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/choices/choices.min.css') }}" />
+
+    {% block extra_head %}{% endblock %}
+
+    <style>
+      main.container { max-width: 1100px; }
+      /* Make form labels and helper text more legible (darker) */
+      .form-label, .form-text, label, .nav-link, .list-group-item, .table th, .table td {
+        color: rgba(15, 23, 42, 0.95) !important; /* slate-900 */
+      }
+      /* Dark mode counterparts */
+      .dark .form-label, .dark .form-text, .dark label, .dark .nav-link, .dark .list-group-item, .dark .table th, .dark .table td {
+        color: rgba(226, 232, 240, 0.95) !important; /* slate-200 */
+      }
+    </style>
+  </head>
+  <body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200">
+    <!-- Navbar -->
+    <nav class="navbar navbar-expand-lg navbar-dark bg-gradient" style="background: linear-gradient(90deg,#0d6efd,#6610f2);">
+      <div class="container-fluid px-3">
+        <a class="navbar-brand d-flex align-items-center" href="{{ url_for('index') }}">
+          <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" fill="currentColor" class="bi bi-bricks me-2" viewBox="0 0 16 16">
+            <path d="M0 2a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H1a1 1 0 0 1-1-1V2zm2 1v2h3V3H2zm5 0v2h3V3H7zm5 0v2h2V3h-2zM2 7v6h3V7H2zm5 0v6h3V7H7zm5 0v6h2V7h-2z"/>
+          </svg>
+          <span class="fw-semibold">SwayamAI</span>
+        </a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-controls="mainNav" aria-expanded="false" aria-label="Toggle navigation">
+          <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="mainNav">
+          <ul class="navbar-nav ms-auto mb-2 mb-lg-0 align-items-lg-center">
+            <li class="nav-item"><a class="nav-link" href="{{ url_for('index') }}">Home</a></li>
+            <li class="nav-item"><a class="nav-link" href="{{ url_for('index') }}#configure">Configure</a></li>
+            <li class="nav-item"><a class="nav-link" href="{{ url_for('index') }}#results">Results</a></li>
+            <li class="nav-item ms-2">
+              <button id="darkModeToggle" class="btn btn-sm btn-outline-light" title="Toggle dark mode">
+                <i id="darkIcon" class="bi bi-moon-stars-fill"></i>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </nav>
+
+    <main class="container py-5">
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          <div class="mb-4">
+            {% for m in messages %}
+              <div class="alert alert-info">{{ m }}</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% endwith %}
+
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="text-center text-muted py-4 small">
+      <div class="container">© {{ current_year if current_year is defined else '' }} SwayamAI · Built with Flask · Bootstrap + Tailwind</div>
+    </footer>
+
+  <!-- Bootstrap 5 JS bundle -->
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+  <!-- Local Choices script (bundled) -->
+  <script src="{{ url_for('static', filename='vendor/choices/choices.min.js') }}"></script>
+  <!-- Project UI helpers (dark mode toggle + client-side validation + select enhancement) -->
+  <script src="{{ url_for('static', filename='js/ui.js') }}"></script>
+  {% block scripts %}{% endblock %}
+  </body>
+</html>

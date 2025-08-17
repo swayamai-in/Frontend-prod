@@ -1,0 +1,13 @@
+/* choices.min.css (trimmed local copy) - visual tweaks below; include full upstream file for production */
+.choices__inner{display:inline-block;vertical-align:top;width:100%;background-color:#f9f9f9;padding:7.5px 7.5px 3.75px;border:1px solid #ddd;border-radius:6px}
+.choices__list--multiple .choices__item{display:inline-block;border-radius:20px;padding:4px 10px;font-size:12px;font-weight:500;margin-right:3.75px;margin-bottom:3.75px;background-color:#005f75;border:1px solid #004a5c;color:#fff}
+.choices__list--dropdown{position:absolute;width:100%;background-color:#fff;border:1px solid #ddd;border-bottom-left-radius:6px;border-bottom-right-radius:6px;max-height:300px;overflow:auto}
+.choices__item--selectable{cursor:pointer}
+.choices__item--selectable.is-highlighted{background-color:#f2f2f2}
+/* Theme tweaks to match site palette */
+.choices[data-type*=select-multiple] .choices__inner{background-color:transparent;border:1px solid rgba(13,110,253,0.08)}
+.choices__list--multiple .choices__item[data-deletable]{padding-right:5px}
+/* Dark mode adjustments */
+.dark .choices__inner{background-color:#0f1724;border-color:#1f2937}
+.dark .choices__list--multiple .choices__item{background-color:#0b5566;border-color:#04434f;color:#e6eef2}
+.dark .choices__list--dropdown{background-color:#0b1220;border-color:#1f2937}

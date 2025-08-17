@@ -1,41 +1,59 @@
-<!doctype html>
-<html>
-  <head>
-    <title>Configure Job</title>
-  </head>
-  <body>
-    <h1>Configure {{ use_case }}</h1>
-    <p>File: {{ filename }}</p>
-    <form method="post" action="/run">
-      <input type="hidden" name="job_id" value="{{ job_id }}" />
-      <input type="hidden" name="use_case" value="{{ use_case }}" />
-      <input type="hidden" name="filename" value="{{ filename }}" />
+{% extends "base.html" %}
 
-      <label for="fields">Select fields (use ctrl/cmd for multiple)</label>
-      <br/>
-      <select name="fields" id="fields" multiple size="8">
+{% block title %}Configure · {{ use_case }}{% endblock %}
+
+{% block content %}
+<div class="bg-white shadow-sm rounded-lg p-6">
+  <div class="mb-3">
+    <h2 class="h5 mb-1">Configure: <span class="text-primary">{{ use_case|capitalize }}</span></h2>
+    <p class="text-muted mb-0">File: <strong>{{ filename }}</strong></p>
+  </div>
+
+  <form method="post" action="/run" class="row g-3">
+    <input type="hidden" name="job_id" value="{{ job_id }}" />
+    <input type="hidden" name="use_case" value="{{ use_case }}" />
+    <input type="hidden" name="filename" value="{{ filename }}" />
+
+    <div class="col-12">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <label for="fields" class="form-label mb-0">Select fields</label>
+        <div class="btn-group btn-group-sm" role="group" aria-label="select-actions">
+          <button type="button" id="selectAllFields" class="btn btn-outline-secondary">Select all</button>
+          <button type="button" id="clearAllFields" class="btn btn-outline-secondary">Clear</button>
+        </div>
+      </div>
+      <select name="fields" id="fields" multiple size="8" class="form-select">
         {% for c in columns %}
           <option value="{{ c }}">{{ c }}</option>
         {% endfor %}
       </select>
-      <br/>
-      {% if use_case == 'classification' %}
-        <label for="label">Label column</label>
-        <select name="label">
+      <div class="form-text">Use Ctrl/Cmd to select multiple fields. Or use the buttons to select/clear all.</div>
+    </div>
+
+    {% if use_case == 'classification' %}
+      <div class="col-12 col-md-6">
+        <label for="label" class="form-label">Label column</label>
+        <select name="label" id="label" class="form-select">
           {% for c in columns %}
             <option value="{{ c }}">{{ c }}</option>
           {% endfor %}
         </select>
-      {% elif use_case == 'regression' %}
-        <label for="label">Target column</label>
-        <select name="label">
+      </div>
+    {% elif use_case == 'regression' %}
+      <div class="col-12 col-md-6">
+        <label for="label" class="form-label">Target column</label>
+        <select name="label" id="label" class="form-select">
           {% for c in columns %}
             <option value="{{ c }}">{{ c }}</option>
           {% endfor %}
         </select>
-      {% endif %}
-      <br/>
-      <button type="submit">Run</button>
-    </form>
-  </body>
-</html>
+      </div>
+    {% endif %}
+
+    <div class="col-12 d-flex gap-2 justify-content-end">
+      <a href="{{ url_for('index') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i> Back</a>
+      <button type="submit" class="btn btn-primary"><i class="bi bi-play-fill me-1"></i> Run</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

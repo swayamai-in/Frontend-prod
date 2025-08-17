@@ -12,11 +12,23 @@ UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
 OUTPUT_FOLDER = os.path.join(BASE_DIR, 'outputs')
 ALLOWED_EXT = {'.csv', '.xls', '.xlsx'}
 
+# Max upload size (50 MB)
+MAX_UPLOAD_SIZE = 50 * 1024 * 1024
+
+
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 
 app = Flask(__name__)
 app.secret_key = 'dev-ui-secret'
+app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_SIZE
+
+
+@app.context_processor
+def inject_globals():
+    """Inject small UI helpers into templates."""
+    from datetime import datetime
+    return { 'current_year': datetime.utcnow().year }
 
 
 def allowed_file(filename):
@@ -91,6 +103,29 @@ def upload():
     if not allowed_file(file.filename):
         flash('Unsupported file type. Use CSV or Excel.')
         return redirect(url_for('index'))
+
+    # Server-side size checks: prefer request.content_length, fallback to file stream size
+    try:
+        if request.content_length and request.content_length > MAX_UPLOAD_SIZE:
+            flash('Uploaded file is too large (max 50 MB).')
+            return redirect(url_for('index'))
+    except Exception:
+        pass
+
+    try:
+        # try to determine size of the uploaded file without fully reading it into memory
+        try:
+            file.stream.seek(0, os.SEEK_END)
+            fsize = file.stream.tell()
+            file.stream.seek(0)
+            if fsize > MAX_UPLOAD_SIZE:
+                flash('Uploaded file is too large (max 50 MB).')
+                return redirect(url_for('index'))
+        except Exception:
+            # if not seekable, attempt a safe read of a limited amount
+            pass
+    except Exception:
+        pass
 
     job_id = str(uuid.uuid4())
     job_upload_dir = os.path.join(UPLOAD_FOLDER, job_id)

@@ -1,22 +1,38 @@
-<!doctype html>
-<html>
-  <head>
-    <title>SwayamAI - Model Runner</title>
-  </head>
-  <body>
-    <h1>SwayamAI - Choose use case</h1>
-    <form method="post" action="/upload" enctype="multipart/form-data">
-      <label for="use_case">Use case</label>
-      <select name="use_case" id="use_case">
+{% extends "base.html" %}
+
+{% block title %}SwayamAI · Upload{% endblock %}
+
+{% block content %}
+<div class="bg-white shadow-sm rounded-lg p-6">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h1 class="h4 mb-0">Run a model</h1>
+      <p class="text-muted mb-0">Choose a use case and upload your dataset (CSV / Excel)</p>
+    </div>
+    <div>
+      <span class="badge bg-secondary">Lightweight</span>
+    </div>
+  </div>
+
+  <form method="post" action="/upload" enctype="multipart/form-data" class="row g-3">
+    <div class="col-12 col-md-6">
+      <label for="use_case" class="form-label">Use case</label>
+      <select name="use_case" id="use_case" class="form-select">
         {% for val, label in use_cases %}
           <option value="{{val}}">{{label}}</option>
         {% endfor %}
       </select>
-      <br/>
-      <label for="file">Upload data (CSV / Excel)</label>
-      <input type="file" name="file" id="file" />
-      <br/>
-      <button type="submit">Next</button>
-    </form>
-  </body>
-<html>
+    </div>
+
+    <div class="col-12 col-md-6">
+      <label for="file" class="form-label">Upload data</label>
+      <input type="file" class="form-control" name="file" id="file" accept=".csv, .xls, .xlsx" data-maxsize="52428800" />
+      <div class="form-text">Supported: CSV, Excel. Max file size: 50 MB (client-side check).</div>
+    </div>
+
+    <div class="col-12 d-flex justify-content-end mt-2">
+  <button type="submit" class="btn btn-primary"><i class="bi bi-arrow-right-circle me-1"></i>Next</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
