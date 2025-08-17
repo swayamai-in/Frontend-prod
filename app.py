@@ -31,6 +31,15 @@ def normalize_process_return(ret):
     num_models = None
     processing_logger = None
 
+    # NEW: accept dict returns too
+    if isinstance(ret, dict):
+        return (
+            ret.get('summary'),
+            ret.get('customer_files', []),
+            ret.get('num_models'),
+            ret.get('processing_logger'),
+        )
+
     if not isinstance(ret, (list, tuple)):
         return (None, [], None, {'error': 'unexpected return type'})
 
@@ -103,6 +112,7 @@ def upload():
         tb = traceback.format_exc()
         # persist an error file for debugging
         try:
+            output_job_dir = os.path.join(OUTPUT_FOLDER, job_id)  # FIX: define output_job_dir
             os.makedirs(output_job_dir, exist_ok=True)
             with open(os.path.join(output_job_dir, 'upload_error.txt'), 'w', encoding='utf-8') as fh:
                 fh.write(tb)

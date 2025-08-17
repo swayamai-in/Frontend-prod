@@ -191,6 +191,9 @@ def classification_process(file, fields, label, output_folder):
         class_names=class_names
     )
 
+    # Collect downloadable outputs
+    customer_files = [os.path.basename(out_file)]
+
     # Sample prediction file using best available model (first in list)
     try:
         sample_prediction_file_name = 'sample_predictions.csv'
@@ -208,17 +211,14 @@ def classification_process(file, fields, label, output_folder):
                 output_folder,
                 sample_prediction_file_name
             )
+            customer_files.append(sample_prediction_file_name)
     except Exception as e:
         logging.warning("Could not produce sample predictions: %s", e)
 
     processing_logger["process_complete"] = True
     processing_logger["time_taken_sec"] = time.time() - start_time
-    return {
-        "summary": Results,
-        "customer_files": customer_files,
-        "num_models": len(eval_models),
-        "processing_logger": processing_logger
-    }
+    # Return a tuple so the Flask UI can normalize it
+    return Results, customer_files, len(eval_models), processing_logger
 
 if __name__ == "__main__":
     # quick local run example (adjust paths/fields)
