@@ -1,20 +1,18 @@
+import os
 import re
 import string
 import logging
+from typing import List, Tuple, Dict, Optional
+
 import pandas as pd
 import numpy as np
-import joblib
-import contractions
-import nltk
+
 from nltk.stem import WordNetLemmatizer
+from nltk.tokenize import word_tokenize
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.impute import SimpleImputer
 
-nltk.download('punkt')
-nltk.download('stopwords')
-nltk.download('wordnet')
-
-# Stopwords source with safe fallback (avoid downloading at import time)
+# avoid downloading at import time; require environment to have corpora installed.
 try:
     from nltk.corpus import stopwords as nltk_stopwords
     STOPWORDS = set(nltk_stopwords.words('english'))
@@ -29,215 +27,170 @@ except Exception:
 CUSTOM_PUNCT = string.punctuation.replace('?', '')
 
 class TextPreprocess:
-    def __init__(self, stopwords_to_retain: set[str] | None = None) -> None:
+    def __init__(self, stopwords_to_retain: Optional[set] = None) -> None:
         retained = stopwords_to_retain or set()
         self.stopwords = STOPWORDS - retained
         self.lemmatizer = WordNetLemmatizer()
         self.blacklist: set[str] = set()
-    
-    def preprocess_text(self, data, column_name, selected_columns):
+        logging.getLogger(__name__)
+
+    def preprocess_text(self, data: pd.DataFrame, column_name: str, selected_columns: List[str]) -> pd.DataFrame:
         logging.info(f'Initial data shape: {data.shape}')
+        data = data.copy()
         data[column_name] = data[column_name].replace(['nan', None, ''], np.nan)
         data['Cleaned_data'] = data[column_name].apply(self.preprocess_text_steps)
-        selected_columns.append('Cleaned_data')
+        selected_columns = list(selected_columns) + ['Cleaned_data']
         logging.info(f'Data shape after cleaning: {data.shape}')
         data.dropna(subset=selected_columns, inplace=True)
         logging.info(f'Data shape after dropping NaNs: {data.shape}')
         return data
 
-
     def preprocess_text_steps(self, text):
         if pd.isna(text):
-            return np.nan
-        text = self.remove_numbers_and_single_chars(text)
-        text = self.expand_contractions(text)
-        text = self.remove_punctuation(text)
+            return ''
+        if not isinstance(text, str):
+            text = str(text)
         text = self.remove_urls(text)
+        text = self.expand_contractions(text)
+        text = self.remove_numbers_and_single_chars(text)
+        text = self.remove_punctuation(text)
         text = text.lower()
         tokens = self.tokenize(text)
         tokens = self.remove_stopwords(tokens)
         tokens = self.lemmatize_tokens(tokens)
         tokens = self.remove_blacklisted(tokens)
-        tokens = tokens[:512]
-        text = ' '.join(tokens)
-        text = self.remove_empty_text(text)
-        return text
-
+        tokens = [t for t in tokens if t.strip()]
+        return ' '.join(tokens)
 
     def expand_contractions(self, text: str) -> str:
-        if pd.isna(text):
+        # best-effort: use contractions package if present, else simple replace for common cases
+        try:
+            import contractions
+            return contractions.fix(text)
+        except Exception:
+            text = re.sub(r"\bcan't\b", "cannot", text, flags=re.I)
+            text = re.sub(r"\bn't\b", " not", text, flags=re.I)
+            text = re.sub(r"\bI'm\b", "I am", text, flags=re.I)
             return text
-        return contractions.fix(text)
 
     def remove_punctuation(self, text: str) -> str:
-        if pd.isna(text):
-            return text
-        return ''.join(ch for ch in text if ch not in CUSTOM_PUNCT)
+        # preserve '?' per original customization
+        table = str.maketrans('', '', CUSTOM_PUNCT)
+        return text.translate(table)
 
     def remove_numbers_and_single_chars(self, text: str) -> str:
-        if not isinstance(text, str):
-            text = str(text)
-        text = re.sub(r"\d+", " ", text)
-        return re.sub(r"\b\w\b", " ", text)
+        # remove standalone single letters and numbers
+        text = re.sub(r'\b[a-zA-Z]\b', ' ', text)
+        text = re.sub(r'\d+', ' ', text)
+        return text
 
-
-        
     def remove_urls(self, text):
-        if pd.isna(text):
-            return text
-        return re.sub(r'https?://\S+|www\.\S+', '', text)
-
+        return re.sub(r'http\S+|www\.\S+', '', text)
 
     def tokenize(self, text: str):
-        return [t for t in re.split(r"\W+", text) if t]
-
+        try:
+            return word_tokenize(text)
+        except Exception:
+            # fallback simple split
+            return text.split()
 
     def remove_stopwords(self, tokens):
-        return[token for token in tokens if token not in self.stopwords]
+        return [t for t in tokens if t.lower() not in self.stopwords]
 
     def lemmatize_tokens(self, tokens):
-        return [self.lemmatizer.lemmatize(token) for token in tokens]
-
+        return [self.lemmatizer.lemmatize(t) for t in tokens]
 
     def remove_blacklisted(self, tokens):
-        return [token for token in tokens if token not in self.blacklist]
-
+        if not self.blacklist:
+            return tokens
+        return [t for t in tokens if t not in self.blacklist]
 
     def remove_empty_text(self, text):
-        if pd.isna(text) or text.strip() == "":
-            return np.nan
-        return text
+        return '' if not text else text
 
 class FeaturePreprocess:
     def __init__(self) -> None:
-        self.encodings = {}
         self.imputer = None
         self.scaler = None
+        self.categorical_mappings: Dict[str, Dict] = {}
 
-    def preprocess_features(self, train_data):
-        train_data, datetime_cols = self.datetime_col_to_month(train_data)
-        train_data, string_to_num_cols = self.string_to_numeric(train_data)
+    def preprocess_features(self, train_data: pd.DataFrame) -> Tuple[pd.DataFrame, List[str], List[str], List[str], Dict[str, Dict], Dict[str, float]]:
+        data = train_data.copy()
+        textual_cols = [c for c in data.columns if data[c].dtype == object]
+        datetime_cols = [c for c in data.columns if np.issubdtype(data[c].dtype, np.datetime64)]
+        string_to_num_cols = [c for c in data.columns if data[c].dtype == object and c not in textual_cols]
+        # frequency encode categorical-like cols (simple heuristic)
+        cat_cols_encoded = {}
+        for col in data.select_dtypes(include=['object', 'category']).columns:
+            mapping = self.frequency_encode(data, col)
+            cat_cols_encoded[col] = mapping
+            data[col] = data[col].map(mapping).fillna(0)
 
-        max_unique_values_for_categorical = (int(min(50, 0.1 * len(train_data))))
-        object_cols = train_data.select_dtypes(include=['object']).columns
-        object_cols = [elem for elem in list(object_cols) if elem not in list(string_to_num_cols.values())]
+        # numeric impute & scale
+        num_cols = data.select_dtypes(include=[np.number]).columns.tolist()
+        if num_cols:
+            self.imputer = SimpleImputer(strategy='median')
+            data[num_cols] = self.imputer.fit_transform(data[num_cols])
+            self.scaler = MinMaxScaler()
+            data[num_cols] = self.scaler.fit_transform(data[num_cols])
 
-        unique_counts = train_data[object_cols].nunique()
+        numerical_cols_scaled = {c: 1.0 for c in num_cols}
+        return data, textual_cols, datetime_cols, string_to_num_cols, cat_cols_encoded, numerical_cols_scaled
 
-        textual_cols = unique_counts[unique_counts > max_unique_values_for_categorical].index.tolist()
-        categorical_cols = unique_counts[unique_counts <= max_unique_values_for_categorical].index.tolist()
+    def datetime_col_to_month(self, data: pd.DataFrame):
+        for c in data.select_dtypes(include=[np.datetime64]).columns:
+            data[c + '_month'] = data[c].dt.month
+        return data
 
-        train_data, categorical_cols_encoded = self.encode_categorical_col(train_data, categorical_cols)
-        train_data, numerical_cols_scaled = self.impute_and_scale_col(train_data)
+    def string_to_numeric(self, data: pd.DataFrame):
+        # best-effort conversion
+        for c in data.columns:
+            if data[c].dtype == object:
+                try:
+                    data[c] = pd.to_numeric(data[c], errors='ignore')
+                except Exception:
+                    pass
+        return data
 
-        return train_data, textual_cols, datetime_cols, string_to_num_cols, categorical_cols_encoded, numerical_cols_scaled
-
-    def datetime_col_to_month(self, data):
-        datetime_cols ={}
-        for col in data.select_dtypes(include=['datetime64[ns]']).columns:
-            try:
-                data[f'{col}_month'] = data[col].dt.month
-                datetime_cols[f'{col}_month'] = col
-            except:
-                pass
-
-        return data, datetime_cols
-
-
-    def string_to_numeric(self, data):
-        string_to_num_cols = {}
-        for col in data.select_dtypes(include=['object']).columns:
-            try:
-                data[f'{col}_num'] = pd.to_numeric(data[col])
-                string_to_num_cols[f'{col}_num'] = col
-            except:
-                pass
-        return data, string_to_num_cols
-
-
-    def encode_categorical_col(self, data, categorical_columns):
-        categorical_cols_encoded = {}
+    def encode_categorical_col(self, data: pd.DataFrame, categorical_columns: List[str]):
         for col in categorical_columns:
-            try:
-                encoded_col = f'{col}_encoded'
-                data[encoded_col] = self.frequency_encode(data, col)
-                categorical_cols_encoded[encoded_col] = col
-            except KeyError as e:
-                logging.error(f"KeyError: {col} not found in the DataFrame. {e}")
-            except Exception as e:
-                logging.error(f"Error encoding column {col}. {e}")
-        return data, categorical_cols_encoded
+            mapping = self.frequency_encode(data, col)
+            self.categorical_mappings[col] = mapping
+            data[col] = data[col].map(mapping).fillna(0)
+        return data
 
-    def frequency_encode(self, df, column):
-        encoding = df[column].value_counts(normalize=True)
-        self.encodings[column] = encoding.to_dict()
-        return df[column].map(self.encodings[column]).fillna(0.0)
-
+    def frequency_encode(self, df: pd.DataFrame, column: str):
+        freq = df[column].value_counts(dropna=False)
+        mapping = (freq / len(df)).to_dict()
+        return mapping
 
     def save_encodings(self, file_path_encodings, file_path_imputer=None, file_path_scaler=None):
-        if file_path_encodings:
-            with open(file_path_encodings, 'wb') as file:
-                joblib.dump(self.encodings, file)
-        if file_path_imputer:
-            with open(file_path_imputer, 'wb') as file:
-                joblib.dump(self.imputer, file)
+        import joblib
+        joblib.dump(self.categorical_mappings, file_path_encodings)
+        if self.imputer and file_path_imputer:
+            joblib.dump(self.imputer, file_path_imputer)
+        if self.scaler and file_path_scaler:
+            joblib.dump(self.scaler, file_path_scaler)
 
-        if file_path_scaler:
-            with open(file_path_scaler, 'wb') as file:
-                joblib.dump(self.scaler, file)
+    def impute_and_scale_col(self, data: pd.DataFrame):
+        if self.imputer:
+            num_cols = data.select_dtypes(include=[np.number]).columns
+            data[num_cols] = self.imputer.transform(data[num_cols])
+        if self.scaler:
+            num_cols = data.select_dtypes(include=[np.number]).columns
+            data[num_cols] = self.scaler.transform(data[num_cols])
+        return data
 
-
-
-    def impute_and_scale_col(self, data):
-        numerical_cols_scaled = {}
-        numerical_columns = data.select_dtypes(include='number').columns
-        self.imputer = SimpleImputer(strategy='mean')
-        self.scaler = MinMaxScaler()
-        for col in numerical_columns:
-            scaled_col = f'{col}_scaled'
-            data[scaled_col] = data[col]
-            numerical_cols_scaled[scaled_col] = col
-
-        if numerical_cols_scaled:
-            cols = list(numerical_cols_scaled.keys())
-            self.imputer.fit(data[cols])
-            self.scaler.fit(data[cols])
-            data[cols] = self.imputer.transform(data[cols])
-            data[cols] = self.scaler.transform(data[cols])
-
-        return data, numerical_cols_scaled
-
-
-    def preprocess_text_data(self, test_data, datetime_cols, string_to_num_cols, textual_cols, numerical_cols_scaled):
-        # datetime -> month
-        for new_col, original_col in datetime_cols.items():
-            if original_col in test_data:
-                test_data[new_col] = pd.to_datetime(test_data[original_col], errors='coerce').dt.month
-
-        # string -> numeric
-        for new_col, original_col in string_to_num_cols.items():
-            if original_col in test_data:
-                test_data[new_col] = pd.to_numeric(test_data[original_col], errors='coerce')
-
-        # categorical encodings
-        for original_col, encoding in self.encodings.items():
-            encoded_col = f'{original_col}_encoded'
-            if original_col in test_data:
-                test_data[encoded_col] = test_data[original_col].map(encoding).fillna(0.0)
-            else:
-                test_data[encoded_col] = 0.0
-
-        # scale numeric columns
-        for scaled_col, original_col in numerical_cols_scaled.items():
-            if original_col in test_data:
-                test_data[scaled_col] = test_data[original_col]
-        cols = [c for c in numerical_cols_scaled.keys() if c in test_data]
-        if cols:
-            test_data[cols] = self.imputer.transform(test_data[cols])
-            test_data[cols] = self.scaler.transform(test_data[cols])
-
-        return test_data
-
+    def preprocess_text_data(self, test_data: pd.DataFrame, datetime_cols, string_to_num_cols, textual_cols, numerical_cols_scaled):
+        data = test_data.copy()
+        # apply basic conversions compatible with train
+        data = self.string_to_numeric(data)
+        # encode categorical via stored mappings if available
+        for col, mapping in self.categorical_mappings.items():
+            if col in data.columns:
+                data[col] = data[col].map(mapping).fillna(0)
+        data = self.impute_and_scale_col(data)
+        return data
 
 if __name__ == '__main__':
     # Smoke test
