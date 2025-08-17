@@ -22,8 +22,6 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.decomposition import PCA
 from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
-from lightgbm import LGBMClassifier
-from catboost import CatBoostClassifier
 from sklearn.ensemble import VotingClassifier
 from sklearn.ensemble import StackingClassifier
 from sklearn.ensemble import BaggingClassifier
@@ -237,11 +235,11 @@ class Classification:
             *validation_scores,
             sum(validation_scores) / len(validation_scores)
         ]
-    validation_Results.loc[len(validation_Results)] = validation_entry
+        validation_Results.loc[len(validation_Results)] = validation_entry
 
-    output_pkl_file = os.path.join(self.output_folder, f"{model_name}_model.pkl")
-    joblib.dump(best_model, output_pkl_file)
-    return Results, validation_Results
+        output_pkl_file = os.path.join(self.output_folder, f"{model_name}_model.pkl")
+        joblib.dump(best_model, output_pkl_file)
+        return Results, validation_Results
     
     def logistic_regression(self, X, y, X_test, y_test, Results, validation_Results, model_name):
         model = LogisticRegression(max_iter=1000)

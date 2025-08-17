@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+  <head>
+    <title>SwayamAI - Model Runner</title>
+  </head>
+  <body>
+    <h1>SwayamAI - Choose use case</h1>
+    <form method="post" action="/upload" enctype="multipart/form-data">
+      <label for="use_case">Use case</label>
+      <select name="use_case" id="use_case">
+        {% for val, label in use_cases %}
+          <option value="{{val}}">{{label}}</option>
+        {% endfor %}
+      </select>
+      <br/>
+      <label for="file">Upload data (CSV / Excel)</label>
+      <input type="file" name="file" id="file" />
+      <br/>
+      <button type="submit">Next</button>
+    </form>
+  </body>
+<html>

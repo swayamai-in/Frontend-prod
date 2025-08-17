@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Results</title>
+  </head>
+  <body>
+    <h1>Results</h1>
+    {% if error %}
+      <h2>Error</h2>
+      <pre>{{ error }}</pre>
+      <pre>{{ traceback }}</pre>
+    {% else %}
+      <h2>Summary</h2>
+      <div>
+        {{ summary_html | safe }}
+      </div>
+
+      <h3>Processing log</h3>
+      <pre>{{ processing_logger }}</pre>
+
+      <h3>Downloads</h3>
+      <ul>
+        {% for f in download_files %}
+          <li><a href="/download/{{ job_id }}/{{ f }}">{{ f }}</a></li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </body>
+</html>

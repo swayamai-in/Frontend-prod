@@ -1,0 +1,207 @@
+from flask import Flask, render_template, request, redirect, url_for, send_from_directory, flash
+import os
+import uuid
+import pandas as pd
+import traceback
+
+# Processing modules are imported lazily inside the request handler to avoid
+# import-time failures for optional heavy ML/NLP packages. See run_job().
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
+OUTPUT_FOLDER = os.path.join(BASE_DIR, 'outputs')
+ALLOWED_EXT = {'.csv', '.xls', '.xlsx'}
+
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+
+app = Flask(__name__)
+app.secret_key = 'dev-ui-secret'
+
+
+def allowed_file(filename):
+    _, ext = os.path.splitext(filename)
+    return ext.lower() in ALLOWED_EXT
+
+
+def normalize_process_return(ret):
+    # Several functions return tuples in different orders. Normalize to (summary, customer_files, num_models, processing_logger)
+    summary = None
+    customer_files = []
+    num_models = None
+    processing_logger = None
+
+    if not isinstance(ret, (list, tuple)):
+        return (None, [], None, {'error': 'unexpected return type'})
+
+    # Try to find dict for processing_logger
+    for x in ret:
+        if isinstance(x, dict):
+            processing_logger = x
+    # Find list of customer files
+    for x in ret:
+        if isinstance(x, list):
+            customer_files = x
+    # Find summary (DataFrame) or similar
+    for x in ret:
+        try:
+            if hasattr(x, 'to_html'):
+                summary = x
+                break
+        except Exception:
+            pass
+    # Find ints
+    for x in ret:
+        if isinstance(x, int):
+            num_models = x
+
+    # Fallback ordering if nothing matched
+    if summary is None and len(ret) > 0:
+        summary = ret[0]
+    if not customer_files and len(ret) > 1 and isinstance(ret[1], list):
+        customer_files = ret[1]
+
+    return summary, customer_files, num_models, processing_logger
+
+
+@app.route('/')
+def index():
+    use_cases = [
+        ('classification', 'Classification (NLP)'),
+        ('clustering', 'Clustering (NLP)'),
+        ('non_nlp_clustering', 'Non-NLP Clustering'),
+        ('regression', 'Regression')
+    ]
+    return render_template('index.html', use_cases=use_cases)
+
+
+@app.route('/upload', methods=['POST'])
+def upload():
+    use_case = request.form.get('use_case')
+    file = request.files.get('file')
+    if not file or file.filename == '':
+        flash('No file selected')
+        return redirect(url_for('index'))
+    if not allowed_file(file.filename):
+        flash('Unsupported file type. Use CSV or Excel.')
+        return redirect(url_for('index'))
+
+    job_id = str(uuid.uuid4())
+    job_upload_dir = os.path.join(UPLOAD_FOLDER, job_id)
+    os.makedirs(job_upload_dir, exist_ok=True)
+    file_path = os.path.join(job_upload_dir, file.filename)
+    file.save(file_path)
+
+    # Read columns to allow field selection
+    try:
+        _, ext = os.path.splitext(file.filename)
+        if ext.lower() == '.csv':
+            df = pd.read_csv(file_path, nrows=5)
+        else:
+            df = pd.read_excel(file_path, nrows=5)
+    except Exception as e:
+        tb = traceback.format_exc()
+        # persist an error file for debugging
+        try:
+            os.makedirs(output_job_dir, exist_ok=True)
+            with open(os.path.join(output_job_dir, 'upload_error.txt'), 'w', encoding='utf-8') as fh:
+                fh.write(tb)
+        except Exception:
+            pass
+        return render_template('results.html', error=f'Failed to read uploaded file columns: {e}', traceback=tb)
+
+    columns = df.columns.tolist()
+
+    return render_template('configure.html', job_id=job_id, use_case=use_case, filename=file.filename, columns=columns)
+
+
+@app.route('/run', methods=['POST'])
+def run_job():
+    job_id = request.form.get('job_id')
+    use_case = request.form.get('use_case')
+    filename = request.form.get('filename')
+    fields = request.form.getlist('fields')
+    label = request.form.get('label') or request.form.get('target')
+
+    job_upload_dir = os.path.join(UPLOAD_FOLDER, job_id)
+    if not os.path.exists(job_upload_dir):
+        flash('Job not found or expired')
+        return redirect(url_for('index'))
+
+    file_path = os.path.join(job_upload_dir, filename)
+    output_job_dir = os.path.join(OUTPUT_FOLDER, job_id)
+    # ensure output dir exists early so upload errors can be saved
+    os.makedirs(output_job_dir, exist_ok=True)
+
+    try:
+        # Lazy import processing functions so the Flask app can start even if heavy
+        # ML/NLP packages are not yet installed. A missing dependency will be
+        # reported when the user tries to run a job.
+        if use_case == 'classification':
+            from Classification_Modelling import classification_process
+            summary, customer_files, num_models, processing_logger = normalize_process_return(
+                classification_process(file_path, fields, label, output_job_dir)
+            )
+        elif use_case == 'clustering':
+            from Cluster_Modelling import clustering_process
+            summary, customer_files, num_models, processing_logger = normalize_process_return(
+                clustering_process(file_path, fields, output_job_dir)
+            )
+        elif use_case == 'non_nlp_clustering':
+            from non_nlp_clustering import non_nlp_clustering_process
+            summary, customer_files, num_models, processing_logger = normalize_process_return(
+                non_nlp_clustering_process(file_path, fields, output_job_dir)
+            )
+        elif use_case == 'regression':
+            from Regression import regression_process
+            summary, customer_files, num_models, processing_logger = normalize_process_return(
+                regression_process(file_path, fields, label, output_job_dir)
+            )
+        else:
+            flash('Unsupported use case')
+            return redirect(url_for('index'))
+    except ImportError as e:
+        tb = traceback.format_exc()
+        # Provide guidance about missing package
+        return render_template('results.html', error=f"Missing package: {e}. Please install required packages in the Python environment.", traceback=tb)
+    except Exception as e:
+        tb = traceback.format_exc()
+        return render_template('results.html', error=str(e), traceback=tb)
+
+    # Build downloadable file links
+    download_files = []
+    for f in customer_files or []:
+        # if f is an absolute path, use basename
+        fname = os.path.basename(f)
+        possible_path = os.path.join(output_job_dir, fname)
+        if os.path.exists(possible_path):
+            download_files.append(fname)
+        else:
+            # some functions may return filenames only, check in output folder
+            other_path = os.path.join(output_job_dir, f)
+            if os.path.exists(other_path):
+                download_files.append(os.path.basename(other_path))
+
+    # Prepare summary HTML
+    summary_html = None
+    try:
+        if hasattr(summary, 'to_html'):
+            summary_html = summary.to_html(classes='table table-striped', index=False, escape=False)
+        elif isinstance(summary, (list, dict)):
+            summary_html = pd.DataFrame(summary).to_html(classes='table table-striped', index=False, escape=False)
+        else:
+            summary_html = str(summary)
+    except Exception:
+        summary_html = str(summary)
+
+    return render_template('results.html', summary_html=summary_html, download_files=download_files, job_id=job_id, processing_logger=processing_logger, num_models=num_models)
+
+
+@app.route('/download/<job_id>/<path:filename>')
+def download(job_id, filename):
+    job_output_dir = os.path.join(OUTPUT_FOLDER, job_id)
+    return send_from_directory(job_output_dir, filename, as_attachment=True)
+
+
+if __name__ == '__main__':
+    app.run(debug=True, port=5000)

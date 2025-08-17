@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Configure Job</title>
+  </head>
+  <body>
+    <h1>Configure {{ use_case }}</h1>
+    <p>File: {{ filename }}</p>
+    <form method="post" action="/run">
+      <input type="hidden" name="job_id" value="{{ job_id }}" />
+      <input type="hidden" name="use_case" value="{{ use_case }}" />
+      <input type="hidden" name="filename" value="{{ filename }}" />
+
+      <label for="fields">Select fields (use ctrl/cmd for multiple)</label>
+      <br/>
+      <select name="fields" id="fields" multiple size="8">
+        {% for c in columns %}
+          <option value="{{ c }}">{{ c }}</option>
+        {% endfor %}
+      </select>
+      <br/>
+      {% if use_case == 'classification' %}
+        <label for="label">Label column</label>
+        <select name="label">
+          {% for c in columns %}
+            <option value="{{ c }}">{{ c }}</option>
+          {% endfor %}
+        </select>
+      {% elif use_case == 'regression' %}
+        <label for="label">Target column</label>
+        <select name="label">
+          {% for c in columns %}
+            <option value="{{ c }}">{{ c }}</option>
+          {% endfor %}
+        </select>
+      {% endif %}
+      <br/>
+      <button type="submit">Run</button>
+    </form>
+  </body>
+</html>
