@@ -45,6 +45,23 @@
     {% endif %}
   </section>
 
+  <section id="guidance" class="mb-4">
+    <h3 class="h6">How to use the clustering results</h3>
+    <div class="small text-muted">
+      <p class="mb-1">The Excel file <code>clustering_Results.xlsx</code> contains:</p>
+      <ul>
+        <li><strong>clusters</strong> sheet: top models with their metrics. Higher <em>Silhouette</em> and <em>Calinski–Harabasz</em> are better; lower <em>Davies–Bouldin</em> is better.</li>
+        <li><strong>top3_clusters</strong> sheet: your input rows alongside cluster labels from the top models.</li>
+      </ul>
+      <p class="mb-1">Guidance:</p>
+      <ul>
+        <li>If <strong>Silhouette &lt; 0.5</strong> for a selected model, clustering is typically weak; consider cleaning the text, removing duplicates, or adding more data.</li>
+        <li>Check whether one cluster dominates (&gt;90% of rows). If so, tune inputs (e.g., remove boilerplate text) to reveal structure.</li>
+        <li>Use <strong>top3_clusters</strong> to inspect cluster coherence and rename clusters as needed.</li>
+      </ul>
+    </div>
+  </section>
+
   {% if show_processing_log and processing_logger %}
     <section id="processing_log" class="mb-4">
       <h3 class="h6">Processing Log</h3>
