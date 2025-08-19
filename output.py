@@ -43,7 +43,28 @@ class ClusterOutput(BaseExcelMixin):
         pass
 
     def generate_clustering_output(self, data: pd.DataFrame, results: pd.DataFrame, output_result_file: str, fields: list):
-        self._write_data_to_excel(results, output_result_file, sheet_name='clusters', mode='w')
+        # Write results and the per-row cluster assignments for top 3 models
+        with pd.ExcelWriter(output_result_file, engine='openpyxl') as writer:
+            # 1) summary of models (existing behavior)
+            try:
+                results.to_excel(writer, sheet_name='clusters', index=False)
+            except Exception:
+                # fall back to best-effort
+                pd.DataFrame(results).to_excel(writer, sheet_name='clusters', index=False)
+
+            # 2) top-3 per-row clusters (new)
+            try:
+                if results is not None and hasattr(results, 'empty') and not results.empty and 'Model Name' in results.columns:
+                    model_names = [str(m) for m in results['Model Name'].tolist()]
+                    # Keep only cluster columns that actually exist in data
+                    model_cols = [m for m in model_names if m in data.columns]
+
+                    if model_cols:
+                        base_cols = [c for c in list(fields) + (['Cleaned_data'] if 'Cleaned_data' in data.columns else []) if c in data.columns]
+                        top3_df = data[base_cols + model_cols].copy()
+                        top3_df.to_excel(writer, sheet_name=_sanitize_sheet_name('top3_clusters'), index=False)
+            except Exception as e:
+                logging.error(f"Failed to write top3_clusters sheet: {e}")
 
     def get_summary(self, Results: pd.DataFrame) -> pd.DataFrame:
         return Results.describe()

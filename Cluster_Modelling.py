@@ -12,6 +12,7 @@ from output import ClusterOutput
 from sklearn.impute import SimpleImputer
 from sklearn.feature_selection import VarianceThreshold
 from scipy import sparse
+from sklearn.preprocessing import normalize
 
 def apply_variance_threshold(X, threshold=0.001):
     """Apply variance threshold feature selection to array-like X."""
@@ -104,9 +105,15 @@ def clustering_process(file, fields, output_folder):
     if len(Data) > batch_size:
         logging.info(f"Data has more than {batch_size} rows, processing in batches.")
         X_Vector_TFIDF = embeddings.embeddings_tfidf(Data['Cleaned_data'].values)
-        X_Vector_TFIDF = np.asarray(X_Vector_TFIDF)
-        X_Vector_TFIDF = apply_variance_threshold(X_Vector_TFIDF, threshold=0.001)
-        Data, Results = apply_clustering_methods(Data, Results, X_Vector_TFIDF, clusterer)
+        # Keep sparse, reduce with SVD, then L2-normalize rows
+        try:
+            X_reduced = embeddings.svd_fit(X_Vector_TFIDF, n_components=300)
+        except Exception as e:
+            logging.warning(f"SVD fit failed on batch TF-IDF: {e}; falling back to variance threshold only")
+            X_tmp = apply_variance_threshold(X_Vector_TFIDF, threshold=0.001)
+            X_reduced = np.asarray(X_tmp)
+        X_reduced = normalize(np.asarray(X_reduced), norm='l2')
+        Data, Results = apply_clustering_methods(Data, Results, X_reduced, clusterer)
 
     # Dense TF-IDF for full data path
     vectorized_docs = embeddings.embeddings_tfidf(Data['Cleaned_data'].values)
@@ -131,7 +138,7 @@ def clustering_process(file, fields, output_folder):
         else:
             # try to stack sequences into a dense 2D array
             try:
-                vectorized_docs = np.vstack(vectorized_docs)
+                vectorized_docs = np.vstack(tuple(vectorized_docs))
             except Exception:
                 # fallback to converting directly to ndarray (may still be object dtype)
                 vectorized_docs = np.asarray(vectorized_docs)
@@ -139,10 +146,14 @@ def clustering_process(file, fields, output_folder):
     # Now vectorized_docs is either a scipy sparse matrix or a dense ndarray
     if sparse.issparse(vectorized_docs):
         # replace NaNs in the sparse data buffer with 0.0 (SimpleImputer doesn't accept sparse)
-        if np.isnan(vectorized_docs.data).any():
-            logging.warning("NaNs found in sparse TF-IDF data; replacing NaNs with 0.0 in sparse data buffer.")
-            vectorized_docs.data = np.nan_to_num(vectorized_docs.data, nan=0.0)
-        # leave sparse as-is for VarianceThreshold (it supports sparse input)
+    # Assume TF-IDF outputs finite values; skip direct sparse buffer manipulation
+        # Dimensionality reduction for high-dim sparse TF-IDF
+        try:
+            vectorized_docs = embeddings.svd_fit(vectorized_docs, n_components=300)
+        except Exception as e:
+            logging.warning(f"SVD fit failed: {e}; proceeding without SVD on TF-IDF")
+            # if SVD fails, continue with sparse matrix
+            pass
     else:
         # ensure numeric dense array
         arr = np.asarray(vectorized_docs)
@@ -174,14 +185,13 @@ def clustering_process(file, fields, output_folder):
                 summary = pd.DataFrame({"error": ["NaN values remain after imputation"]})
                 return summary, [], 0, processing_logger
 
+    # Optional: apply variance threshold post-SVD/dense to remove near-constant features
     vectorized_docs = apply_variance_threshold(vectorized_docs, threshold=0.001)
 
     # Ensure vectorized_docs is numeric (or sparse) before calling np.isnan
     if sparse.issparse(vectorized_docs):
-        # For sparse, check and fix NaNs in the data buffer
-        if np.isnan(vectorized_docs.data).any():
-            logging.warning("NaNs found in sparse TF-IDF after variance thresholding; replacing NaNs with 0.0.")
-            vectorized_docs.data = np.nan_to_num(vectorized_docs.data, nan=0.0)
+        # Skip NaN buffer edits for sparse; upstream TF-IDF shouldn't produce NaNs
+        pass
     else:
         arr = np.asarray(vectorized_docs)
         # If object dtype, attempt safe coercion to float
@@ -210,22 +220,30 @@ def clustering_process(file, fields, output_folder):
                 return summary, [], 0, processing_logger
         vectorized_docs = arr
 
+    # Final L2 normalization to stabilize distance-based clustering
+    try:
+        vectorized_docs = normalize(np.asarray(vectorized_docs), norm='l2')
+    except Exception as e:
+        logging.warning(f"L2 normalization failed: {e}")
+
     # TF-IDF embeddings and clustering
     logging.info("Applying clustering methods to TF-IDF embeddings.")
     Data, Results = apply_clustering_methods(Data, Results, vectorized_docs, clusterer, name_suffix='[TFIDF]')
 
     # BERT embeddings and clustering
     logging.info("Applying clustering methods to BERT embeddings.")
-    bert_embeddings = embeddings.embeddings_bert(Data['Cleaned_data'].values)
-    bert_embeddings = np.asarray(bert_embeddings)
-
-    Data, Results = apply_clustering_methods(Data, Results, bert_embeddings, clusterer, name_suffix='[BERT]')
+    try:
+        bert_embeddings = embeddings.embeddings_bert(Data['Cleaned_data'].values)
+        bert_embeddings = normalize(np.asarray(bert_embeddings), norm='l2')
+        Data, Results = apply_clustering_methods(Data, Results, bert_embeddings, clusterer, name_suffix='[BERT]')
+    except Exception as e:
+        logging.warning(f"BERT embeddings failed or not available: {e}")
 
     # Word2Vec embeddings and clustering
     try:
         logging.info("Applying clustering methods to Word2Vec embeddings.")
         w2v_embeddings = embeddings.embeddings_word2vec(Data['Cleaned_data'].values)
-        w2v_embeddings = np.asarray(w2v_embeddings)
+        w2v_embeddings = normalize(np.asarray(w2v_embeddings), norm='l2')
         Data, Results = apply_clustering_methods(Data, Results, w2v_embeddings, clusterer, name_suffix='[W2V]')
     except Exception as e:
         logging.warning(f"Word2Vec embeddings failed or not available: {e}")
@@ -249,34 +267,84 @@ def clustering_process(file, fields, output_folder):
     total_models_evaluated = len(Results)
     logging.info(f"Total models evaluated: {total_models_evaluated}")
 
-    # Normalize scores and select best models
-    from sklearn.preprocessing import MinMaxScaler
-    scaler = MinMaxScaler()
-    
-    # Work on a copy to avoid SettingWithCopyWarning
+    # Normalize scores and select best models with robust scaling and balance penalty
+    def robust_minmax(series: pd.Series, lower_q=0.05, upper_q=0.95):
+        s = series.copy()
+        lo = s.quantile(lower_q)
+        hi = s.quantile(upper_q)
+        if pd.isna(lo) or pd.isna(hi) or hi - lo <= 1e-12:
+            return pd.Series([0.5] * len(s), index=s.index)
+        s = s.clip(lo, hi)
+        return (s - lo) / (hi - lo)
+
     temp_results = Results.dropna(subset=['Silhouette Score', 'Calinski Harabasz Score', 'Davies Bouldin Score']).copy()
-    
+
+    # Compute cluster balance (1 - max cluster proportion) and filter highly skewed models
+    balances = []
+    to_drop_idx = []
+    for idx, row in temp_results.iterrows():
+        model_name = row['Model Name']
+        max_prop = 1.0
+        try:
+            if model_name in Data.columns:
+                vc = Data[model_name].value_counts(normalize=True)
+                max_prop = float(vc.max()) if not vc.empty else 1.0
+        except Exception:
+            max_prop = 1.0
+        balance = max(0.0, 1.0 - max_prop)
+        balances.append(balance)
+        # Mark for drop if >90% in one cluster or fewer than 2 clusters
+        n_clusters = int(row.get('Number of Clusters', 0) or 0)
+        if max_prop >= 0.9 or n_clusters < 2:
+            to_drop_idx.append(idx)
+    temp_results['Cluster Balance'] = balances
+
+    # If dropping leaves nothing, keep all but rely on balance to penalize
+    if len(to_drop_idx) < len(temp_results):
+        temp_results = temp_results.drop(index=to_drop_idx)
+
     summary = pd.DataFrame()
     if not temp_results.empty:
-        # Invert Davies-Bouldin as lower is better.
-        davies_scores = temp_results['Davies Bouldin Score']
-        if davies_scores.max() > 0:
-             # Avoid division by zero if all scores are 0 or NaN
-            temp_results['Davies Bouldin Score Inverted'] = 1 - (davies_scores / davies_scores.max())
-        else:
-            temp_results['Davies Bouldin Score Inverted'] = 0.5 # Neutral value
+        dav = temp_results['Davies Bouldin Score']
+        dav_inv = pd.Series(0.5, index=temp_results.index)
+        try:
+            if dav.max() > 0:
+                dav_inv = 1 - (dav / dav.max())
+        except Exception:
+            pass
+        temp_results['DB Inverted'] = dav_inv
 
-        scores_to_normalize = ['Silhouette Score', 'Calinski Harabasz Score', 'Davies Bouldin Score Inverted']
-        temp_results[scores_to_normalize] = scaler.fit_transform(temp_results[scores_to_normalize])
-        
-        # Combine scores
-        temp_results['Combined Score'] = temp_results[scores_to_normalize].mean(axis=1)
-        
-        # Get top 3 models
-        summary = temp_results.nlargest(3, 'Combined Score')
+        sil_n = robust_minmax(temp_results['Silhouette Score'])
+        cal_n = robust_minmax(temp_results['Calinski Harabasz Score'])
+        dbi_n = robust_minmax(temp_results['DB Inverted'])
+        bal_n = robust_minmax(temp_results['Cluster Balance'])
+
+        # Weighted blend; weights sum to 1.0
+        w_sil, w_cal, w_dbi, w_bal = 0.45, 0.25, 0.15, 0.15
+        temp_results['Combined Score'] = (
+            w_sil * sil_n +
+            w_cal * cal_n +
+            w_dbi * dbi_n +
+            w_bal * bal_n
+        )
+
+        summary = temp_results.sort_values('Combined Score', ascending=False).head(3)
 
     # Prepare a UI-friendly summary: hide internal-only columns
-    display_summary = summary.drop(columns=['Davies Bouldin Score Inverted', 'Combined Score'], errors='ignore') if not summary.empty else summary
+    # Build UI-friendly table: drop internal columns and add warnings for low silhouette
+    if not summary.empty:
+        display_summary = summary.drop(columns=['DB Inverted', 'Combined Score', 'Cluster Balance'], errors='ignore').copy()
+        try:
+            # Add a warning column only for rows with low silhouette
+            warn_msg = 'Low silhouette (<0.5) — consider more cleaning'
+            display_summary['Warning'] = ''
+            mask_low_sil = display_summary['Silhouette Score'] < 0.5
+            display_summary.loc[mask_low_sil, 'Warning'] = warn_msg
+        except Exception:
+            # If metric missing, skip warnings gracefully
+            pass
+    else:
+        display_summary = summary
 
     output = ClusterOutput()
     output_result_file = os.path.join(output_folder, "clustering_Results.xlsx")

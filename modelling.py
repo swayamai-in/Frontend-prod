@@ -10,7 +10,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
 from sklearn.ensemble import RandomForestClassifier
 try:
-    from xgboost import XGBClassifier
+    from xgboost import XGBClassifier  # type: ignore[import-not-found]
 except Exception:
     XGBClassifier = None
     logging.warning("xgboost is not installed or failed to import; disabling xgboost_classifier.")
@@ -76,7 +76,7 @@ class ClusterModel:
                 skew = self.check_skewness(labels)
                 n_clusters = len(np.unique(labels))
                 model_name = f"KMeans (k={k}){(' ' + name_suffix) if name_suffix else ''}"
-                results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+                results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.9 for v in skew.values()) else 0, n_clusters]
                 df[model_name] = labels
             except Exception as e:
                 # Log full traceback and write a fallback results row with failure markers
@@ -90,7 +90,7 @@ class ClusterModel:
                     skew = self.check_skewness(labels)
                     n_clusters = len(np.unique(labels))
                     model_name = f"KMeans (k={k}){(' ' + name_suffix) if name_suffix else ''}"
-                    results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+                    results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.9 for v in skew.values()) else 0, n_clusters]
                     df[model_name] = labels
                     continue
                 except Exception as e2:
@@ -107,7 +107,11 @@ class ClusterModel:
         return df, results
 
     def agglomerative_clustering(self, df, results, DM, reduced_embeddings, name_suffix: str = ""):
-        """Perform AgglomerativeClustering for a range of n_clusters."""
+        """Perform AgglomerativeClustering for a range of n_clusters.
+
+        Uses cosine distance with average linkage by default to mitigate high-dim collapse.
+        Falls back to sklearn's older 'affinity' API if needed.
+        """
         logging.info("Running Agglomerative clustering...")
         re = self._to_dense(reduced_embeddings)
         n_samples = re.shape[0]
@@ -117,41 +121,52 @@ class ClusterModel:
                 if k <= 0 or k > n_samples:
                     logging.warning(f"Skipping Agglomerative for k={k} due to dataset size")
                     continue
-                model = AgglomerativeClustering(n_clusters=k)
+                # Prefer cosine distance with average linkage for text embeddings
+                model = AgglomerativeClustering(n_clusters=k, linkage='average', metric='cosine')
                 labels = model.fit_predict(re)
                 sil, cal, dav = self._calculate_scores(re, labels)
                 skew = self.check_skewness(labels)
                 n_clusters = len(np.unique(labels))
                 model_name = f"Agglomerative (k={k}){(' ' + name_suffix) if name_suffix else ''}"
-                results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+                results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.9 for v in skew.values()) else 0, n_clusters]
                 df[model_name] = labels
             except Exception as e:
                 logging.error(f"AgglomerativeClustering failed for k={k}: {e}")
         return df, results
 
-    def dbscan(self, df, results, DM, reduced_embeddings, min_samples, name_suffix: str = ""):
-        """Perform DBSCAN clustering."""
+    def dbscan(self, df, results, DM, reduced_embeddings, min_samples, name_suffix: str = "", metric: str = "cosine"):
+        """Perform DBSCAN clustering with a robust eps heuristic and cosine metric by default."""
         logging.info("Running DBSCAN clustering...")
         try:
             re = self._to_dense(reduced_embeddings)
-            # Estimate eps using k-nearest distances
             from sklearn.neighbors import NearestNeighbors
-            # ensure min_samples is valid relative to n_samples
             n_samples = re.shape[0]
             k = max(1, min(min_samples, max(1, n_samples - 1)))
-            nn = NearestNeighbors(n_neighbors=k)
+            try:
+                nn = NearestNeighbors(n_neighbors=k, metric=metric)
+            except Exception:
+                # Fallback to euclidean if cosine not supported
+                metric = 'euclidean'
+                nn = NearestNeighbors(n_neighbors=k, metric=metric)
             nn.fit(re)
             distances, _ = nn.kneighbors(re)
-            eps = float(np.mean(distances[:, -1])) if distances.size > 0 else 0.5
+            # Use 95th percentile of k-distances as eps (more robust than mean)
+            kth = distances[:, -1] if distances.size > 0 else np.array([0.5])
+            eps = float(np.percentile(kth, 95))
+            # Clip eps to sensible range depending on metric
+            if metric == 'cosine':
+                eps = float(np.clip(eps, 1e-6, 0.8))
+            else:
+                eps = float(np.clip(eps, 1e-6, np.inf))
 
-            model = DBSCAN(eps=eps, min_samples=min_samples)
+            model = DBSCAN(eps=eps, min_samples=min_samples, metric=metric)
             labels = model.fit_predict(re)
             sil, cal, dav = self._calculate_scores(re, labels)
             skew = self.check_skewness(labels)
             unique_labels = set(labels)
             n_clusters = len(unique_labels - {-1})  # exclude noise label
             model_name = f"DBSCAN{(' ' + name_suffix) if name_suffix else ''}"
-            results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+            results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.9 for v in skew.values()) else 0, n_clusters]
             df[model_name] = labels
         except Exception as e:
             logging.error(f"DBSCAN failed: {e}")
@@ -168,7 +183,7 @@ class ClusterModel:
             skew = self.check_skewness(labels)
             n_clusters = len(np.unique(labels))
             model_name = f"AffinityPropagation{(' ' + name_suffix) if name_suffix else ''}"
-            results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.7 for v in skew.values()) else 0, n_clusters]
+            results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.9 for v in skew.values()) else 0, n_clusters]
             df[model_name] = labels
         except Exception as e:
             logging.error(f"AffinityPropagation failed: {e}")

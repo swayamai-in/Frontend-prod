@@ -8,6 +8,8 @@ from log_util import setup_logger, remove_logger
 from preprocess import FeaturePreprocess
 from modelling import ClusterModel
 from output import ClusterOutput
+import numpy as np
+from sklearn.preprocessing import normalize
 
 def non_nlp_clustering_process(file, fields, output_folder):
     start_time = time.time()
@@ -64,7 +66,7 @@ def non_nlp_clustering_process(file, fields, output_folder):
     if X is None or X.size == 0:
         raise ValueError("No numeric features available for non-NLP clustering.")
 
-    Results = pd.DataFrame(columns=["Model", "CH_Score", "SH_Score", "DB_Score", "Skew_Flag"])
+    Results = pd.DataFrame(columns=["Model Name", "Silhouette Score", "Calinski Harabasz Score", "Davies Bouldin Score", "skew_flag", "Number of Clusters"])
 
     modelling = ClusterModel()
 
@@ -72,20 +74,14 @@ def non_nlp_clustering_process(file, fields, output_folder):
     max_clusters = 12
 
     # Call clustering routines with numeric matrix
-    data_clustered, Results = modelling.KMeans(Data=data_processed, Results=Results, DM="", reduced_embeddings=X, min=min_clusters, max=max_clusters)
-    data_clustered, Results = modelling.dbscan(Data=data_clustered, Results=Results, DM="", reduced_embeddings=X, eps=0.5, min_samples=5)
-    data_clustered, Results = modelling.agglomerative_clustering(Data=data_clustered, Results=Results, DM="", reduced_embeddings=X, min=min_clusters, max=max_clusters)
-    data_clustered, Results = modelling.affinity_propagation(Data=data_clustered, Results=Results, DM="", reduced_embeddings=X)
+    # L2 normalize numeric features for cosine-friendly behavior
+    Xn = normalize(np.asarray(X), norm='l2')
+    data_clustered, Results = modelling.KMeans(df=data_processed, results=Results, DM="", reduced_embeddings=Xn, min_k=min_clusters, max_k=max_clusters, name_suffix="[NUM]")
+    data_clustered, Results = modelling.dbscan(df=data_clustered, results=Results, DM="", reduced_embeddings=Xn, min_samples=5, name_suffix="[NUM]")
+    data_clustered, Results = modelling.agglomerative_clustering(df=data_clustered, results=Results, DM="", reduced_embeddings=Xn, name_suffix="[NUM]")
+    data_clustered, Results = modelling.affinity_propagation(df=data_clustered, results=Results, DM="", reduced_embeddings=Xn, name_suffix="[NUM]")
 
-    # Normalise/align result column names to the expectations of ClusterOutput.generate_clustering_output
-    # modelling produced columns: "Model","CH_Score","SH_Score","DB_Score","Skew_Flag"
-    Results = Results.rename(columns={
-        "Model": "Model Name",
-        "CH_Score": "calinski_harabasz_score",
-        "SH_Score": "silhouette_score",
-        "DB_Score": "davies_bouldin_score",
-        "Skew_Flag": "skew_flag"
-    })
+    # Results already aligned to Cluster_Modelling's expected schema
 
     # Drop skewed models if majority are skewed
     if "skew_flag" in Results.columns and len(Results) > 0:
@@ -131,12 +127,8 @@ def non_nlp_clustering_process(file, fields, output_folder):
     model_pkl_filename, feature_importance = None, None
     if best_model_name:
         res = output.get_model_and_feature_importance(best_model_name, X, features, output_folder)
-        if res:
-            try:
-                model_pkl_filename, feature_importance = res
-            except Exception:
-                # unexpected shape, ignore
-                model_pkl_filename, feature_importance = None, None
+        if isinstance(res, (list, tuple)) and len(res) == 2:
+            model_pkl_filename, feature_importance = res  # type: ignore[misc]
 
     # Return the actual files written to output_folder so downloads work
     customer_files = [os.path.basename(output_preprocess_file_path)]
