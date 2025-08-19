@@ -107,31 +107,107 @@ class ClusterModel:
         return df, results
 
     def agglomerative_clustering(self, df, results, DM, reduced_embeddings, name_suffix: str = ""):
-        """Perform AgglomerativeClustering for a range of n_clusters.
+        """Agglomerative clustering with automatic cluster selection.
 
-        Uses cosine distance with average linkage by default to mitigate high-dim collapse.
-        Falls back to sklearn's older 'affinity' API if needed.
+        Strategy:
+        - L2-normalize rows (guards cosine distance); if cosine fails due to zero vectors, fallback to euclidean.
+        - Fit once to obtain full linkage distances, then choose a cut threshold via the largest gap ("elbow")
+          in the merge distances (bounded to mid-quantiles to avoid extremes).
+        - Re-fit with distance_threshold and n_clusters=None to let the algorithm decide cluster count.
         """
-        logging.info("Running Agglomerative clustering...")
+        logging.info("Running Agglomerative clustering (auto threshold)...")
+
+        def _safe_l2_normalize(X: np.ndarray, eps: float = 1e-12) -> np.ndarray:
+            X = np.asarray(X, dtype=float)
+            if X.ndim == 1:
+                X = X.reshape(-1, 1)
+            # compute L2 norms per row as 1D vector for cleaner masking
+            norms = np.linalg.norm(X, axis=1)  # shape: (n_samples,)
+            bad_rows = ~np.isfinite(norms) | (norms == 0)
+            # avoid division by zero
+            safe_norms = norms.copy()
+            safe_norms[bad_rows] = 1.0
+            Xn = X / safe_norms[:, None]
+            # nudge zero/invalid rows to avoid cosine errors
+            if np.any(bad_rows):
+                Xn[bad_rows, 0] += eps
+            return Xn
+
         re = self._to_dense(reduced_embeddings)
-        n_samples = re.shape[0]
-        max_k = min(15, max(2, n_samples))
-        for k in range(2, max_k + 1):  # Default range from 2 to min(15,n_samples)
+        try:
+            re = np.asarray(re, dtype=float)
+        except Exception:
+            re = np.nan_to_num(np.asarray(re), nan=0.0, posinf=1e6, neginf=-1e6)
+        if re.ndim == 1:
+            re = re.reshape(-1, 1)
+        if np.isnan(re).any() or np.isinf(re).any():
+            re = np.nan_to_num(re, nan=0.0, posinf=1e6, neginf=-1e6)
+        re_n = _safe_l2_normalize(re)
+
+        # First, build full tree to get merge distances
+        model_metric = 'cosine'
+        full_model = None
+        try:
+            full_model = AgglomerativeClustering(
+                linkage='average', metric=model_metric,
+                distance_threshold=0.0, n_clusters=None,
+                compute_distances=True
+            )
+            full_model.fit(re_n)
+        except Exception as e_cos:
+            logging.warning(f"Agglomerative full-tree (cosine) failed: {e_cos} — falling back to euclidean.")
+            model_metric = 'euclidean'
             try:
-                if k <= 0 or k > n_samples:
-                    logging.warning(f"Skipping Agglomerative for k={k} due to dataset size")
-                    continue
-                # Prefer cosine distance with average linkage for text embeddings
-                model = AgglomerativeClustering(n_clusters=k, linkage='average', metric='cosine')
-                labels = model.fit_predict(re)
-                sil, cal, dav = self._calculate_scores(re, labels)
-                skew = self.check_skewness(labels)
-                n_clusters = len(np.unique(labels))
-                model_name = f"Agglomerative (k={k}){(' ' + name_suffix) if name_suffix else ''}"
-                results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.9 for v in skew.values()) else 0, n_clusters]
-                df[model_name] = labels
-            except Exception as e:
-                logging.error(f"AgglomerativeClustering failed for k={k}: {e}")
+                full_model = AgglomerativeClustering(
+                    linkage='average', metric=model_metric,
+                    distance_threshold=0.0, n_clusters=None,
+                    compute_distances=True
+                )
+                full_model.fit(re)
+            except Exception as e_euc:
+                logging.error(f"Agglomerative full-tree fallback failed: {e_euc}")
+                return df, results
+
+        # Derive a threshold from linkage distances (largest gap heuristic)
+        distances = getattr(full_model, 'distances_', None)
+        if distances is None or len(distances) == 0:
+            logging.warning("Agglomerative: no distances_ available; using percentile threshold 0.75 by default")
+            thresh = None
+        else:
+            d = np.asarray(distances, dtype=float)
+            d_sorted = np.sort(d)
+            # restrict to mid-quantiles to avoid degenerate tiny/huge gaps
+            lo_q, hi_q = np.quantile(d_sorted, 0.2), np.quantile(d_sorted, 0.9)
+            mask = (d_sorted >= lo_q) & (d_sorted <= hi_q)
+            cand = d_sorted[mask]
+            if cand.size >= 2:
+                gaps = np.diff(cand)
+                gi = int(np.argmax(gaps))
+                # set threshold between the two merges across the biggest gap
+                thresh = float((cand[gi] + cand[gi + 1]) / 2.0)
+            else:
+                # fallback percentile
+                thresh = float(np.quantile(d_sorted, 0.75))
+
+        # Second, fit with chosen threshold (lets model decide n_clusters)
+        try:
+            auto_model = AgglomerativeClustering(
+                linkage='average', metric=model_metric,
+                distance_threshold=thresh if thresh is not None else float(np.quantile(d_sorted, 0.75)) if distances is not None and len(distances) > 0 else 0.1,
+                n_clusters=None
+            )
+            X_fit = re_n if model_metric == 'cosine' else re
+            labels = auto_model.fit_predict(X_fit)
+        except Exception as e_auto:
+            logging.error(f"Agglomerative auto-threshold fit failed: {e_auto}")
+            return df, results
+
+        sil, cal, dav = self._calculate_scores(X_fit, labels)
+        skew = self.check_skewness(labels)
+        n_clusters = len(np.unique(labels))
+        model_name = f"Agglomerative (auto){(' ' + name_suffix) if name_suffix else ''}"
+        results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.9 for v in skew.values()) else 0, n_clusters]
+        df[model_name] = labels
         return df, results
 
     def dbscan(self, df, results, DM, reduced_embeddings, min_samples, name_suffix: str = "", metric: str = "cosine"):
