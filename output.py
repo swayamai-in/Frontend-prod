@@ -20,16 +20,19 @@ class BaseExcelMixin:
 
     def _write_data_to_excel(self, df: pd.DataFrame, file_path: str, sheet_name: str, mode: str = "w"):
         # mode 'w' will overwrite; mode 'a' will append sheet
+        sheet = _sanitize_sheet_name(sheet_name)
         if mode == "w" or not os.path.exists(file_path):
             with pd.ExcelWriter(file_path, engine='openpyxl') as writer:
-                df.to_excel(writer, sheet_name=_sanitize_sheet_name(sheet_name), index=False)
+                df.to_excel(writer, sheet_name=sheet, index=False)
         else:
-            # append new sheet
-            book = load_workbook(file_path)
-            with pd.ExcelWriter(file_path, engine='openpyxl') as writer:
-                writer.book = book
-                df.to_excel(writer, sheet_name=_sanitize_sheet_name(sheet_name), index=False)
-                writer.save()
+            # append/replace sheet using pandas-native append mode
+            try:
+                with pd.ExcelWriter(file_path, engine='openpyxl', mode='a', if_sheet_exists='replace') as writer:
+                    df.to_excel(writer, sheet_name=sheet, index=False)
+            except TypeError:
+                # older pandas without if_sheet_exists
+                with pd.ExcelWriter(file_path, engine='openpyxl', mode='a') as writer:
+                    df.to_excel(writer, sheet_name=sheet, index=False)
 
 class DuplicateCodeDetectionOutput(BaseExcelMixin):
     def generate_excel_output(self, results_df: pd.DataFrame, results_file_path: str):
@@ -184,7 +187,16 @@ class DLClassificationOutput(BaseExcelMixin):
         return batch
 
     def generate_excel_output_summary(self, Results: pd.DataFrame, validation_Results: pd.DataFrame, file_path: str):
-        self.generate_classification_excel_output(Results, validation_Results, file_path)
+        # Minimal writer for DL flows: just write results and validation sheets
+        with pd.ExcelWriter(file_path, engine='openpyxl') as writer:
+            try:
+                Results.to_excel(writer, sheet_name='results', index=False)
+            except Exception:
+                pd.DataFrame(Results).to_excel(writer, sheet_name='results', index=False)
+            try:
+                validation_Results.to_excel(writer, sheet_name='validation', index=False)
+            except Exception:
+                pd.DataFrame(validation_Results).to_excel(writer, sheet_name='validation', index=False)
 
     def get_summary(self, Results: pd.DataFrame) -> pd.DataFrame:
         return Results.describe()

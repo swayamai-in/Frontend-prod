@@ -150,7 +150,7 @@ def upload():
                 fh.write(tb)
         except Exception:
             pass
-        return render_template('results.html', error=f'Failed to read uploaded file columns: {e}', traceback=tb)
+        return render_template('results.html', error=f'Failed to read uploaded file columns: {e}', traceback=tb, use_case=use_case)
 
     columns = df.columns.tolist()
 
@@ -204,10 +204,10 @@ def run_job():
             return redirect(url_for('index'))
     except ImportError as e:
         tb = traceback.format_exc()
-        return render_template('results.html', error=f"Missing package: {e}. Please install required packages in the Python environment.", traceback=tb)
+        return render_template('results.html', error=f"Missing package: {e}. Please install required packages in the Python environment.", traceback=tb, use_case=use_case)
     except Exception as e:
         tb = traceback.format_exc()
-        return render_template('results.html', error=str(e), traceback=tb)
+        return render_template('results.html', error=str(e), traceback=tb, use_case=use_case)
 
     # Build downloadable file links
     download_files = []
@@ -223,17 +223,19 @@ def run_job():
             if os.path.exists(other_path):
                 download_files.append(os.path.basename(other_path))
 
-    # Prepare summary HTML
+    # Prepare summary HTML (be strict to avoid calling methods on None)
     summary_html = None
     try:
-        if hasattr(summary, 'to_html'):
+        if isinstance(summary, pd.DataFrame):
             summary_html = summary.to_html(classes='table table-striped', index=False, escape=False)
+        elif summary is None:
+            summary_html = None
         elif isinstance(summary, (list, dict)):
             summary_html = pd.DataFrame(summary).to_html(classes='table table-striped', index=False, escape=False)
         else:
             summary_html = str(summary)
     except Exception:
-        summary_html = str(summary)
+        summary_html = str(summary) if summary is not None else None
 
     return render_template(
         'results.html',
@@ -241,6 +243,7 @@ def run_job():
         download_files=download_files,
         job_id=job_id,
         num_models=num_models,
+    use_case=use_case,
         show_processing_log=False  # hide processing log section
         # processing_logger not passed
     )

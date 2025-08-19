@@ -45,6 +45,7 @@
     {% endif %}
   </section>
 
+  {% if use_case == 'clustering' or use_case == 'non_nlp_clustering' %}
   <section id="guidance" class="mb-4">
     <h3 class="h6">How to use the clustering results</h3>
     <div class="small text-muted">
@@ -55,12 +56,32 @@
       </ul>
       <p class="mb-1">Guidance:</p>
       <ul>
-        <li>If <strong>Silhouette &lt; 0.5</strong> for a selected model, clustering is typically weak; consider cleaning the text, removing duplicates, or adding more data.</li>
+        <li>If <strong>Silhouette &lt; 0.5</strong> for a selected model, clustering may be weak; consider cleaning the text, removing duplicates, or adding more data.</li>
         <li>Check whether one cluster dominates (&gt;90% of rows). If so, tune inputs (e.g., remove boilerplate text) to reveal structure.</li>
         <li>Use <strong>top3_clusters</strong> to inspect cluster coherence and rename clusters as needed.</li>
       </ul>
     </div>
   </section>
+  {% elif use_case == 'classification' %}
+  <section id="guidance" class="mb-4">
+    <h3 class="h6">How to use the classification results</h3>
+    <div class="small text-muted">
+      <p class="mb-1">The Excel file <code>classification_results.xlsx</code> contains:</p>
+      <ul>
+        <li><strong>results</strong>: cross-validation metrics per model (accuracy, F1-weighted, precision, recall).</li>
+        <li><strong>validation</strong>: hold-out metrics to complement CV scores.</li>
+        <li>Per-model <strong>cm_…</strong> (confusion matrices) and <strong>report_…</strong> (per-class metrics) sheets when available.</li>
+      </ul>
+      <p class="mb-1">Next steps:</p>
+      <ul>
+        <li>Prefer models with higher <em>F1-weighted</em> and strong validation scores.</li>
+        <li>Review confusion matrices for systematic misclassifications; consider rebalancing data or cleaning text.</li>
+        <li>Use the <code>sample_predictions.csv</code> to spot-check outputs on real rows.</li>
+        <li>Artifacts in Downloads include the best model <code>*.pkl</code> and <code>label_encoder.pkl</code>; load both for deployment.</li>
+      </ul>
+    </div>
+  </section>
+  {% endif %}
 
   {% if show_processing_log and processing_logger %}
     <section id="processing_log" class="mb-4">
