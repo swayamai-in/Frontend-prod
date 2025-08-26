@@ -26,6 +26,30 @@
     </section>
   {% endif %}
 
+  {% if selected_fields or selected_label %}
+    <section id="io_vars" class="mb-4">
+      <h3 class="h6">Inputs and Target</h3>
+      <div class="table-responsive">
+        <table class="table table-sm table-bordered mb-0">
+          <tbody>
+            {% if selected_fields %}
+              <tr>
+                <th scope="row" style="width: 160px;">Selected input fields</th>
+                <td>{{ selected_fields | join(', ') }}</td>
+              </tr>
+            {% endif %}
+            {% if selected_label %}
+              <tr>
+                <th scope="row">Target</th>
+                <td>{{ selected_label }}</td>
+              </tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
+
   <section id="downloads" class="mb-4">
     <h3 class="h6">Downloads</h3>
     {% if download_files %}

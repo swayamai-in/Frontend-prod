@@ -130,12 +130,12 @@ def upload():
     job_id = str(uuid.uuid4())
     job_upload_dir = os.path.join(UPLOAD_FOLDER, job_id)
     os.makedirs(job_upload_dir, exist_ok=True)
-    file_path = os.path.join(job_upload_dir, file.filename)
+    file_path = os.path.join(job_upload_dir, str(file.filename))
     file.save(file_path)
 
     # Read columns to allow field selection
     try:
-        _, ext = os.path.splitext(file.filename)
+        _, ext = os.path.splitext(str(file.filename))
         if ext.lower() == '.csv':
             df = pd.read_csv(file_path, nrows=5)
         else:
@@ -165,13 +165,13 @@ def run_job():
     fields = request.form.getlist('fields')
     label = request.form.get('label') or request.form.get('target')
 
-    job_upload_dir = os.path.join(UPLOAD_FOLDER, job_id)
+    job_upload_dir = os.path.join(UPLOAD_FOLDER, str(job_id))
     if not os.path.exists(job_upload_dir):
         flash('Job not found or expired')
         return redirect(url_for('index'))
 
-    file_path = os.path.join(job_upload_dir, filename)
-    output_job_dir = os.path.join(OUTPUT_FOLDER, job_id)
+    file_path = os.path.join(job_upload_dir, str(filename))
+    output_job_dir = os.path.join(OUTPUT_FOLDER, str(job_id))
     # ensure output dir exists early so upload errors can be saved
     os.makedirs(output_job_dir, exist_ok=True)
 
@@ -243,7 +243,9 @@ def run_job():
         download_files=download_files,
         job_id=job_id,
         num_models=num_models,
-    use_case=use_case,
+        use_case=use_case,
+        selected_fields=fields,
+        selected_label=label,
         show_processing_log=False  # hide processing log section
         # processing_logger not passed
     )
