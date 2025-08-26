@@ -4,7 +4,7 @@ import logging
 import traceback
 import numpy as np
 import joblib
-from sklearn.model_selection import GridSearchCV, StratifiedKFold
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, KFold
 from sklearn.metrics import accuracy_score, f1_score, precision_recall_fscore_support
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
@@ -388,3 +388,230 @@ class Classification:
             'colsample_bytree': [0.7, 1.0]
         }
         return self._evaluate_model_with_grid_search(model, param_grid, X, y, X_test, y_test, Results, validation_Results, model_name)
+
+from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+from sklearn.linear_model import LinearRegression, BayesianRidge
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.svm import SVR
+try:
+    from xgboost import XGBRegressor  # type: ignore[import-not-found]
+except Exception:
+    XGBRegressor = None
+
+class Regression:
+    """Lightweight regression trainer with a few common models.
+
+    Exposes per-model helpers used by Regression.py. Each helper fits a model,
+    computes validation metrics (MSE/MAE/R2), saves the model to output_folder,
+    and appends a row to Results with columns:
+      ["Model Name", "best_params", "validation_mean_squared_error",
+       "validation_mean_absolute_error", "validation_r2_score"].
+    Returns (Results, Validation_Results) for chaining.
+    """
+    def __init__(self) -> None:
+        self.output_folder = None
+        # track how many hyperparameter combinations were evaluated across all models
+        self.total_param_combinations = 0
+        # capture per-model grid search combinations for output
+        self.grid_rows = []
+
+    def set_output_folder(self, output_folder: str):
+        self.output_folder = output_folder
+        if self.output_folder and not os.path.exists(self.output_folder):
+            os.makedirs(self.output_folder, exist_ok=True)
+
+    def _fit_eval_save(self, model, X_train, y_train, X_test, y_test, Results: pd.DataFrame, Validation_Results: dict, model_name: str):
+        try:
+            model.fit(X_train, y_train)
+            y_pred = model.predict(X_test)
+            mse = float(mean_squared_error(y_test, y_pred))
+            mae = float(mean_absolute_error(y_test, y_pred))
+            r2 = float(r2_score(y_test, y_pred))
+            # adjusted R2 using number of predictors (from X_test) and samples (len(y_test))
+            try:
+                n = float(len(y_test))
+                p = float(X_test.shape[1]) if hasattr(X_test, 'shape') else float(np.array(X_test).shape[1])
+                adj_r2 = 1.0 - (1.0 - r2) * (n - 1.0) / max(n - p - 1.0, 1.0)
+                adj_r2 = float(adj_r2)
+            except Exception:
+                adj_r2 = r2
+            params = getattr(model, 'get_params', lambda: {})()
+            # Ensure columns exist or append flexibly
+            if 'validation_adjusted_r2_score' in getattr(Results, 'columns', []):
+                Results.loc[len(Results)] = [model_name, str(params), mse, mae, r2, adj_r2]
+            else:
+                Results.loc[len(Results)] = [model_name, str(params), mse, mae, r2]
+            Validation_Results[model_name] = {"mse": mse, "mae": mae, "r2": r2, "adj_r2": adj_r2}
+            # save model
+            try:
+                model_path = os.path.join(self.output_folder or '.', f"{model_name.replace(' ','_')}_model.pkl")
+                joblib.dump(model, model_path)
+            except Exception:
+                logging.warning("Failed to persist model %s", model_name)
+        except Exception as e:
+            logging.exception("%s training failed: %s", model_name, e)
+            # append NaN row to keep shapes consistent
+            Results.loc[len(Results)] = [model_name, None, np.nan, np.nan, np.nan]
+        return Results, Validation_Results
+
+    def _evaluate_model_with_grid_search_regression(self, model, param_grid, X_train, y_train, X_test, y_test, Results: pd.DataFrame, Validation_Results: dict, model_name: str):
+        """Grid-search for regression with multi-metric scoring.
+
+        - Refit on 'r2' to select best estimator.
+        - After selection, compute validation metrics on X_test/y_test and persist model.
+        - On any grid error, fall back to simple fit.
+        """
+        try:
+            # Count combinations deterministically from the grid (product of option counts)
+            try:
+                grid_size = 1
+                for k, v in (param_grid or {}).items():
+                    grid_size *= max(1, len(v))
+                self.total_param_combinations += int(grid_size)
+            except Exception:
+                pass
+            # small, robust CV split
+            n = int(len(y_train)) if hasattr(y_train, '__len__') else 0
+            n_splits = 5 if n >= 5 else (3 if n >= 3 else 2)
+            cv = KFold(n_splits=n_splits, shuffle=True, random_state=42)
+            scoring = {
+                'neg_mse': 'neg_mean_squared_error',
+                'neg_mae': 'neg_mean_absolute_error',
+                'r2': 'r2'
+            }
+            gs = GridSearchCV(
+                model,
+                param_grid,
+                cv=cv,
+                scoring=scoring,
+                refit='r2',
+                n_jobs=-1,
+                verbose=0,
+                error_score='raise'
+            )
+            gs.fit(X_train, y_train)
+            best = gs.best_estimator_
+            best_params = gs.best_params_
+            # collect all grid combinations results for reporting
+            try:
+                cvres = gs.cv_results_
+                n_rows = len(cvres.get('params', []))
+                for i in range(n_rows):
+                    row = {
+                        'model_family': model_name,
+                        'params': str(cvres['params'][i]),
+                        'mean_test_r2': float(cvres.get('mean_test_r2', [float('nan')]*n_rows)[i]) if 'mean_test_r2' in cvres else float('nan'),
+                        'std_test_r2': float(cvres.get('std_test_r2', [float('nan')]*n_rows)[i]) if 'std_test_r2' in cvres else float('nan'),
+                        'mean_test_mse': float(-cvres.get('mean_test_neg_mean_squared_error', cvres.get('mean_test_neg_mse', [float('nan')]*n_rows))[i]) if ('mean_test_neg_mean_squared_error' in cvres or 'mean_test_neg_mse' in cvres) else float('nan'),
+                        'mean_test_mae': float(-cvres.get('mean_test_neg_mean_absolute_error', cvres.get('mean_test_neg_mae', [float('nan')]*n_rows))[i]) if ('mean_test_neg_mean_absolute_error' in cvres or 'mean_test_neg_mae' in cvres) else float('nan'),
+                        'rank_test_r2': int(cvres.get('rank_test_r2', [0]*n_rows)[i]) if 'rank_test_r2' in cvres else 0,
+                    }
+                    self.grid_rows.append(row)
+            except Exception:
+                pass
+
+            # Evaluate on validation (test) set
+            import numpy as _np
+            y_pred = best.predict(X_test)
+            from sklearn.metrics import mean_squared_error as _mse, mean_absolute_error as _mae, r2_score as _r2
+            mse = float(_mse(y_test, y_pred))
+            mae = float(_mae(y_test, y_pred))
+            r2 = float(_r2(y_test, y_pred))
+            try:
+                n_val = float(len(y_test))
+                p = float(X_test.shape[1]) if hasattr(X_test, 'shape') else float(_np.array(X_test).shape[1])
+            except Exception:
+                p = float(_np.array(X_test).shape[1])
+            try:
+                adj_r2 = 1.0 - (1.0 - r2) * (n_val - 1.0) / max(n_val - p - 1.0, 1.0)
+                adj_r2 = float(adj_r2)
+            except Exception:
+                adj_r2 = r2
+
+            # Append a results row (validation metrics)
+            if 'validation_adjusted_r2_score' in getattr(Results, 'columns', []):
+                Results.loc[len(Results)] = [model_name, str(best_params), mse, mae, r2, adj_r2]
+            else:
+                Results.loc[len(Results)] = [model_name, str(best_params), mse, mae, r2]
+            Validation_Results[model_name] = {"mse": mse, "mae": mae, "r2": r2, "adj_r2": adj_r2}
+
+            # Persist model
+            try:
+                import joblib
+                model_path = os.path.join(self.output_folder or '.', f"{model_name.replace(' ','_')}_model.pkl")
+                joblib.dump(best, model_path)
+            except Exception:
+                logging.warning("Failed to persist model %s", model_name)
+
+            return Results, Validation_Results
+        except Exception as e:
+            logging.exception("%s grid search failed: %s", model_name, e)
+            # fallback to simple fit (combinations already counted above)
+            return self._fit_eval_save(model, X_train, y_train, X_test, y_test, Results, Validation_Results, model_name)
+
+    def linear_regression(self, Results, Validation_Results, X_train, y_train, X_test, y_test, model_name="linear_regression"):
+        model = LinearRegression()
+        # Minimal grid for LR
+        param_grid = {
+            'fit_intercept': [True, False],
+        }
+        return self._evaluate_model_with_grid_search_regression(model, param_grid, X_train, y_train, X_test, y_test, Results, Validation_Results, model_name)
+
+    def decision_tree_regressor(self, Results, Validation_Results, X_train, y_train, X_test, y_test, model_name="decision_tree_regressor"):
+        model = DecisionTreeRegressor(random_state=42)
+        param_grid = {
+            'max_depth': [None, 10, 30],
+            'min_samples_split': [2, 5, 10],
+            'min_samples_leaf': [1, 2, 5]
+        }
+        return self._evaluate_model_with_grid_search_regression(model, param_grid, X_train, y_train, X_test, y_test, Results, Validation_Results, model_name)
+
+    def random_forest_regressor(self, Results, Validation_Results, X_train, y_train, X_test, y_test, model_name="random_forest_regressor"):
+        model = RandomForestRegressor(random_state=42, n_jobs=-1)
+        param_grid = {
+            'n_estimators': [100, 300],
+            'max_depth': [None, 10, 30],
+            'max_features': ['sqrt', 0.5]
+        }
+        return self._evaluate_model_with_grid_search_regression(model, param_grid, X_train, y_train, X_test, y_test, Results, Validation_Results, model_name)
+
+    def xgboost_regressor(self, Results, Validation_Results, X_train, y_train, X_test, y_test, model_name="xgboost_regressor"):
+        if XGBRegressor is None:
+            logging.warning("Skipping XGBRegressor: xgboost not available")
+            # append placeholder row
+            Results.loc[len(Results)] = [model_name, None, np.nan, np.nan, np.nan]
+            return Results, Validation_Results
+        model = XGBRegressor(
+            objective='reg:squarederror',
+            tree_method='hist',
+            random_state=42,
+            verbosity=0
+        )
+        param_grid = {
+            'n_estimators': [200, 500],
+            'max_depth': [4, 8],
+            'learning_rate': [0.05, 0.1],
+            'subsample': [0.8, 1.0],
+            'colsample_bytree': [0.8, 1.0]
+        }
+        return self._evaluate_model_with_grid_search_regression(model, param_grid, X_train, y_train, X_test, y_test, Results, Validation_Results, model_name)
+
+    def support_vector_regressor(self, Results, Validation_Results, X_train, y_train, X_test, y_test, model_name="support_vector_regressor"):
+        model = SVR()
+        param_grid = {
+            'kernel': ['rbf', 'linear'],
+            'C': [0.1, 1.0, 10.0],
+            'gamma': ['scale', 'auto']
+        }
+        return self._evaluate_model_with_grid_search_regression(model, param_grid, X_train, y_train, X_test, y_test, Results, Validation_Results, model_name)
+
+    def bayesian_ridge_regressor(self, Results, Validation_Results, X_train, y_train, X_test, y_test, model_name="bayesian_ridge_regressor"):
+        model = BayesianRidge()
+        param_grid = {
+            'alpha_1': [1e-6, 1e-5],
+            'alpha_2': [1e-6, 1e-5],
+            'lambda_1': [1e-6, 1e-5],
+            'lambda_2': [1e-6, 1e-5]
+        }
+        return self._evaluate_model_with_grid_search_regression(model, param_grid, X_train, y_train, X_test, y_test, Results, Validation_Results, model_name)

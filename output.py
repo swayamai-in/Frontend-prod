@@ -2,9 +2,9 @@ import os
 import re
 import pandas as pd
 import joblib
-from openpyxl import load_workbook
 import logging
 from sklearn.metrics import confusion_matrix, classification_report
+from typing import Tuple, Dict, Any, Optional
 
 logging.getLogger(__name__)
 
@@ -21,18 +21,27 @@ class BaseExcelMixin:
     def _write_data_to_excel(self, df: pd.DataFrame, file_path: str, sheet_name: str, mode: str = "w"):
         # mode 'w' will overwrite; mode 'a' will append sheet
         sheet = _sanitize_sheet_name(sheet_name)
-        if mode == "w" or not os.path.exists(file_path):
-            with pd.ExcelWriter(file_path, engine='openpyxl') as writer:
-                df.to_excel(writer, sheet_name=sheet, index=False)
-        else:
-            # append/replace sheet using pandas-native append mode
+        try:
+            if mode == "w" or not os.path.exists(file_path):
+                with pd.ExcelWriter(file_path, engine='openpyxl') as writer:
+                    df.to_excel(writer, sheet_name=sheet, index=False)
+            else:
+                # append/replace sheet using pandas-native append mode
+                try:
+                    with pd.ExcelWriter(file_path, engine='openpyxl', mode='a', if_sheet_exists='replace') as writer:
+                        df.to_excel(writer, sheet_name=sheet, index=False)
+                except TypeError:
+                    # older pandas without if_sheet_exists
+                    with pd.ExcelWriter(file_path, engine='openpyxl', mode='a') as writer:
+                        df.to_excel(writer, sheet_name=sheet, index=False)
+        except Exception:
+            # Fallback to CSV next to the intended Excel
+            base, _ = os.path.splitext(file_path)
+            csv_path = base + ("_" + sheet if sheet else "") + ".csv"
             try:
-                with pd.ExcelWriter(file_path, engine='openpyxl', mode='a', if_sheet_exists='replace') as writer:
-                    df.to_excel(writer, sheet_name=sheet, index=False)
-            except TypeError:
-                # older pandas without if_sheet_exists
-                with pd.ExcelWriter(file_path, engine='openpyxl', mode='a') as writer:
-                    df.to_excel(writer, sheet_name=sheet, index=False)
+                df.to_csv(csv_path, index=False)
+            except Exception:
+                pass
 
 class DuplicateCodeDetectionOutput(BaseExcelMixin):
     def generate_excel_output(self, results_df: pd.DataFrame, results_file_path: str):
@@ -174,10 +183,405 @@ class NonNlpClassificationOutput(ClassificationOutput):
 
 # Other classes kept minimal / unchanged (stubs)
 class NonNLPRegressionOutput(BaseExcelMixin):
-    pass
+    def _write_results(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None):
+        # If CSV path provided, write Results CSV and a separate validation CSV; else write to Excel with two sheets
+        try:
+            if file_path.lower().endswith('.csv'):
+                Results.to_csv(file_path, index=False)
+                try:
+                    val_df = pd.DataFrame(validation_Results).T.reset_index().rename(columns={'index': 'Model Name'})
+                    val_path = file_path.replace('.csv', '_validation.csv')
+                    val_df.to_csv(val_path, index=False)
+                except Exception:
+                    pass
+                # write grid rows CSV fallback
+                try:
+                    if grid_rows is not None:
+                        gr = pd.DataFrame(grid_rows)
+                        if not gr.empty:
+                            gr_path = file_path.replace('.csv', '_cv_grid_results.csv')
+                            gr.to_csv(gr_path, index=False)
+                except Exception:
+                    pass
+            else:
+                with pd.ExcelWriter(file_path, engine='openpyxl') as writer:
+                    Results.to_excel(writer, sheet_name='results', index=False)
+                    try:
+                        val_df = pd.DataFrame(validation_Results).T.reset_index().rename(columns={'index': 'Model Name'})
+                        val_df.to_excel(writer, sheet_name='validation', index=False)
+                    except Exception:
+                        pass
+                    # Optionally write grid search combinations
+                    try:
+                        if grid_rows is not None:
+                            gr = pd.DataFrame(grid_rows)
+                            if not gr.empty:
+                                gr.to_excel(writer, sheet_name='cv_grid_results', index=False)
+                    except Exception:
+                        pass
+                    # Optionally write final selected features
+                    try:
+                        if isinstance(final_features, (list, tuple)) and len(final_features) > 0:
+                            ff_df = pd.DataFrame({'feature': list(final_features)})
+                            ff_df.to_excel(writer, sheet_name='final_features', index=False)
+                    except Exception:
+                        pass
+        except Exception:
+            base, _ = os.path.splitext(file_path)
+            try:
+                Results.to_csv(base + '_results.csv', index=False)
+            except Exception:
+                pass
+            try:
+                val_df = pd.DataFrame(validation_Results).T.reset_index().rename(columns={'index': 'Model Name'})
+                val_df.to_csv(base + '_validation.csv', index=False)
+            except Exception:
+                pass
+
+    def _best_model_from_validation(self, validation_Results: Dict[str, Dict[str, Any]]) -> Tuple[str, float]:
+        # Choose best by adjusted R2 when available
+        if not validation_Results:
+            return "", float('nan')
+        best_name = ""
+        best_val = float('-inf')
+        for name, metrics in validation_Results.items():
+            try:
+                val = float(metrics.get('adj_r2', metrics.get('r2', float('-inf'))))
+            except Exception:
+                val = float('-inf')
+            if val > best_val:
+                best_val = val
+                best_name = name
+        return best_name, best_val
+
+    def generate_regression_excel_output(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, *, total_combinations: Optional[int] = None, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None):
+        # Persist results and return (summary_df, best_model_pkl_file_name, embedding_name)
+        self._write_results(Results, validation_Results, file_path, grid_rows=grid_rows, final_features=final_features)
+        # Pick using adjusted R2 (fallback to R2 if missing)
+        best_model_name, _ = self._best_model_from_validation(validation_Results)
+        if not best_model_name:
+            try:
+                df = pd.DataFrame(Results)
+                use_col = 'validation_adjusted_r2_score' if 'validation_adjusted_r2_score' in df.columns else (
+                    'validation_r2_score' if 'validation_r2_score' in df.columns else None
+                )
+                if use_col:
+                    idx = df[use_col].astype(float).idxmax()
+                    best_model_name = str(df.loc[idx, 'Model Name'])
+            except Exception:
+                best_model_name = None  # type: ignore[assignment]
+        # Model file naming follows modelling._fit_eval_save convention
+        model_pkl_file_name = f"{best_model_name.replace(' ', '_')}_model.pkl" if best_model_name else None
+        # Non-NLP flow has no embedding
+        embedding_name = None
+
+        # Build a concise summary showing the selected model and its metrics
+        def _summary_df():
+            sel = str(best_model_name) if best_model_name else None
+            mse = mae = r2 = adj_r2 = None
+            best_params = ''
+            if sel and isinstance(validation_Results, dict) and sel in validation_Results:
+                m = validation_Results.get(sel, {}) or {}
+                mse = m.get('mse')
+                mae = m.get('mae')
+                r2 = m.get('r2')
+                adj_r2 = m.get('adj_r2')
+            elif sel and isinstance(Results, pd.DataFrame) and not Results.empty:
+                try:
+                    row = Results[Results['Model Name'] == sel].iloc[0]
+                    best_params = row.get('best_params', '') if 'best_params' in Results.columns else ''
+                    mse = row.get('validation_mean_squared_error')
+                    mae = row.get('validation_mean_absolute_error')
+                    r2 = row.get('validation_r2_score')
+                    adj_r2 = row.get('validation_adjusted_r2_score', r2)
+                except Exception:
+                    pass
+            # If still empty, try read best_params by matching startswith model name
+            if not best_params and isinstance(Results, pd.DataFrame) and 'best_params' in Results.columns and sel:
+                try:
+                    match = Results[Results['Model Name'].astype(str).str.startswith(sel)].iloc[0]
+                    best_params = match.get('best_params', '')
+                except Exception:
+                    pass
+            return pd.DataFrame([{
+                'selected_model': sel or '',
+                'selected_model_params': best_params,
+                'adjusted_r2': adj_r2 if adj_r2 is not None else '',
+                'r2': r2 if r2 is not None else '',
+                'mse': mse if mse is not None else '',
+                'mae': mae if mae is not None else '',
+                'num_models': (int(total_combinations) if total_combinations is not None else ((len(Results) if isinstance(Results, pd.DataFrame) else None))) or ''
+            }])
+
+        summary = _summary_df()
+        return summary, model_pkl_file_name, embedding_name
+
+    def generate_test_prediction_excel(self, Data: pd.DataFrame, model_pkl_file_name: str,
+                                       numerical_cols_scaled: dict, features: list, target: str,
+                                       output_folder: str, sample_prediction_file_name: str):
+        # Load model and predict numeric targets on numeric features
+        model_path = os.path.join(output_folder or '.', model_pkl_file_name)
+        model = joblib.load(model_path)
+        # Prefer the explicit features list (includes encoded categoricals and any engineered features)
+        feat_cols = list(features) if features else (list(numerical_cols_scaled.keys()) if isinstance(numerical_cols_scaled, dict) else [])
+        X = Data[feat_cols]
+        preds = model.predict(X)
+        out_df = Data.copy()
+        out_df['predicted_value'] = preds
+        if target in Data.columns:
+            out_df['actual_value'] = Data[target]
+        out_file = os.path.join(output_folder or '.', sample_prediction_file_name)
+        try:
+            if out_file.lower().endswith('.csv'):
+                out_df.to_csv(out_file, index=False)
+            else:
+                with pd.ExcelWriter(out_file, engine='openpyxl') as writer:
+                    out_df.to_excel(writer, index=False)
+        except Exception:
+            out_df.to_csv(out_file.replace('.xlsx', '.csv'), index=False)
+        return out_file
+
+    # Optional hooks used by callers; return None if not implemented
+    def generate_feature_importance(self, features: list, output_folder: str, model_pkl_file_name: str):
+        """Compute and persist feature importance for supported regressors.
+
+        Supports estimators with .feature_importances_ (tree-based) or .coef_ (linear).
+        Writes feature_importance.csv in output_folder and returns its path.
+        """
+        try:
+            model_path = os.path.join(output_folder or '.', model_pkl_file_name)
+            model = joblib.load(model_path)
+        except Exception:
+            logging.warning("Failed to load model for feature importance: %s", model_pkl_file_name)
+            return None
+
+        import numpy as _np
+        import pandas as _pd
+        names = list(features) if features else []
+        imp = None
+        try:
+            if hasattr(model, 'feature_importances_'):
+                imp = _np.asarray(getattr(model, 'feature_importances_'))
+            elif hasattr(model, 'coef_'):
+                coef = getattr(model, 'coef_')
+                imp = _np.abs(_np.ravel(coef))  # absolute coefficients
+        except Exception:
+            imp = None
+
+        if imp is None:
+            logging.info("Model has no feature_importances_ or coef_; skipping feature importance generation")
+            return None
+
+        # Align names length
+        if len(names) != len(imp):
+            names = [f"f{i}" for i in range(len(imp))]
+        df = _pd.DataFrame({
+            'feature': names,
+            'importance': imp
+        }).sort_values('importance', ascending=False)
+        out_path = os.path.join(output_folder or '.', 'feature_importance.csv')
+        try:
+            df.to_csv(out_path, index=False)
+        except Exception:
+            try:
+                df.to_excel(out_path.replace('.csv', '.xlsx'), index=False)
+            except Exception:
+                pass
+        return out_path
+
+    def generate_shap_values(self, train_data: pd.DataFrame, model_pkl_file_name: str, output_folder: str):
+        return None
 
 class NLPRegressionOutput(BaseExcelMixin):
-    pass
+    def _write_results(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None):
+        # If CSV, write Results CSV and separate validation CSV; else Excel sheets
+        try:
+            if file_path.lower().endswith('.csv'):
+                Results.to_csv(file_path, index=False)
+                try:
+                    val_df = pd.DataFrame(validation_Results).T.reset_index().rename(columns={'index': 'Model Name'})
+                    val_path = file_path.replace('.csv', '_validation.csv')
+                    val_df.to_csv(val_path, index=False)
+                except Exception:
+                    pass
+                # write grid rows CSV fallback
+                try:
+                    if grid_rows is not None:
+                        gr = pd.DataFrame(grid_rows)
+                        if not gr.empty:
+                            gr_path = file_path.replace('.csv', '_cv_grid_results.csv')
+                            gr.to_csv(gr_path, index=False)
+                except Exception:
+                    pass
+            else:
+                with pd.ExcelWriter(file_path, engine='openpyxl') as writer:
+                    Results.to_excel(writer, sheet_name='results', index=False)
+                    try:
+                        val_df = pd.DataFrame(validation_Results).T.reset_index().rename(columns={'index': 'Model Name'})
+                        val_df.to_excel(writer, sheet_name='validation', index=False)
+                    except Exception:
+                        pass
+                    # Optionally write grid search combinations
+                    try:
+                        if grid_rows is not None:
+                            gr = pd.DataFrame(grid_rows)
+                            if not gr.empty:
+                                gr.to_excel(writer, sheet_name='cv_grid_results', index=False)
+                    except Exception:
+                        pass
+                    # Optionally write final selected features (used alongside embeddings)
+                    try:
+                        if isinstance(final_features, (list, tuple)) and len(final_features) > 0:
+                            ff_df = pd.DataFrame({'feature': list(final_features)})
+                            ff_df.to_excel(writer, sheet_name='final_features', index=False)
+                    except Exception:
+                        pass
+        except Exception:
+            base, _ = os.path.splitext(file_path)
+            try:
+                Results.to_csv(base + '_results.csv', index=False)
+            except Exception:
+                pass
+            try:
+                val_df = pd.DataFrame(validation_Results).T.reset_index().rename(columns={'index': 'Model Name'})
+                val_df.to_csv(base + '_validation.csv', index=False)
+            except Exception:
+                pass
+
+    def _best_model_from_validation(self, validation_Results: Dict[str, Dict[str, Any]]) -> Tuple[str, float]:
+        if not validation_Results:
+            return "", float('nan')
+        best_name = ""
+        best_val = float('-inf')
+        for name, metrics in validation_Results.items():
+            try:
+                val = float(metrics.get('adj_r2', metrics.get('r2', float('-inf'))))
+            except Exception:
+                val = float('-inf')
+            if val > best_val:
+                best_val = val
+                best_name = name
+        return best_name, best_val
+
+    def _infer_embedding_name(self, model_name: str) -> Optional[str]:
+        name = model_name.lower()
+        if 'tfidf' in name:
+            return 'tfidf1gram'
+        if 'w2v' in name or 'word2vec' in name:
+            return 'w2v'
+        if 'bert' in name:
+            return 'bert'
+        return None
+
+    def generate_regression_excel_output(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, *, total_combinations: Optional[int] = None, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None):
+        self._write_results(Results, validation_Results, file_path, grid_rows=grid_rows, final_features=final_features)
+        best_model_name, _ = self._best_model_from_validation(validation_Results)
+        if not best_model_name:
+            try:
+                df = pd.DataFrame(Results)
+                use_col = 'validation_adjusted_r2_score' if 'validation_adjusted_r2_score' in df.columns else (
+                    'validation_r2_score' if 'validation_r2_score' in df.columns else None
+                )
+                if use_col:
+                    idx = df[use_col].astype(float).idxmax()
+                    best_model_name = str(df.loc[idx, 'Model Name'])
+            except Exception:
+                best_model_name = None  # type: ignore[assignment]
+        model_pkl_file_name = f"{best_model_name.replace(' ', '_')}_model.pkl" if best_model_name else None
+        embedding_name = self._infer_embedding_name(best_model_name) if best_model_name else None
+
+        # Build concise summary row with selected model + metrics
+        def _summary_df():
+            sel = str(best_model_name) if best_model_name else None
+            mse = mae = r2 = adj_r2 = None
+            best_params = ''
+            if sel and isinstance(validation_Results, dict) and sel in validation_Results:
+                m = validation_Results.get(sel, {}) or {}
+                mse = m.get('mse')
+                mae = m.get('mae')
+                r2 = m.get('r2')
+                adj_r2 = m.get('adj_r2')
+            elif sel and isinstance(Results, pd.DataFrame) and not Results.empty:
+                try:
+                    row = Results[Results['Model Name'] == sel].iloc[0]
+                    best_params = row.get('best_params', '') if 'best_params' in Results.columns else ''
+                    mse = row.get('validation_mean_squared_error')
+                    mae = row.get('validation_mean_absolute_error')
+                    r2 = row.get('validation_r2_score')
+                    adj_r2 = row.get('validation_adjusted_r2_score', r2)
+                except Exception:
+                    pass
+            if not best_params and isinstance(Results, pd.DataFrame) and 'best_params' in Results.columns and sel:
+                try:
+                    match = Results[Results['Model Name'].astype(str).str.startswith(sel)].iloc[0]
+                    best_params = match.get('best_params', '')
+                except Exception:
+                    pass
+            return pd.DataFrame([{
+                'selected_model': sel or '',
+                'selected_model_params': best_params,
+                'adjusted_r2': adj_r2 if adj_r2 is not None else '',
+                'r2': r2 if r2 is not None else '',
+                'mse': mse if mse is not None else '',
+                'mae': mae if mae is not None else '',
+                'num_models': (int(total_combinations) if total_combinations is not None else ((len(Results) if isinstance(Results, pd.DataFrame) else None))) or ''
+            }])
+
+        summary = _summary_df()
+        return summary, model_pkl_file_name, embedding_name
+
+    def generate_test_prediction_excel(self, Data: pd.DataFrame, embedding_name: str, model_pkl_file_name: str,
+                                       embedding_pkl_file_name: Optional[str], embeddings_module,
+                                       numerical_cols_scaled: dict, textual_cols: list, features: list, target: str,
+                                       output_folder: str, sample_prediction_file_name: str):
+        # Load the trained model and produce predictions using the chosen embedding
+        model_path = os.path.join(output_folder or '.', model_pkl_file_name)
+        model = joblib.load(model_path)
+
+        emb = (embedding_name or '').lower()
+        if emb.startswith('tfidf'):
+            X_feat = embeddings_module.embeddings_tfidf_test_data(Data['Cleaned_data'], sparse_return=False)
+        elif emb.startswith('w2v'):
+            X_feat = embeddings_module.embeddings_word2vec_test_data(Data['Cleaned_data'])
+        elif emb.startswith('bert'):
+            X_feat = embeddings_module.embeddings_bert(Data['Cleaned_data'])
+        else:
+            X_feat = embeddings_module.embeddings_tfidf_test_data(Data['Cleaned_data'], sparse_return=False)
+
+        # Ensure numpy array and 2D shape
+        import numpy as _np
+        X_feat = _np.asarray(X_feat)
+        if X_feat.ndim == 1:
+            X_feat = X_feat.reshape(-1, 1)
+
+        # Append the same training features (numeric + encoded categoricals + engineered) if provided
+        try:
+            if isinstance(features, (list, tuple)) and len(features) > 0:
+                X_num = Data[list(features)].values
+                X_feat = _np.concatenate((X_feat, X_num), axis=1)
+            elif isinstance(numerical_cols_scaled, dict) and len(numerical_cols_scaled) > 0:
+                # fallback to original numeric set
+                X_num = Data[list(numerical_cols_scaled.keys())].values
+                X_feat = _np.concatenate((X_feat, X_num), axis=1)
+        except Exception:
+            # best-effort: continue with embeddings-only if alignment fails
+            pass
+
+        preds = model.predict(X_feat)
+        out_df = Data.copy()
+        out_df['predicted_value'] = preds
+        if target in Data.columns:
+            out_df['actual_value'] = Data[target]
+        out_file = os.path.join(output_folder or '.', sample_prediction_file_name)
+        try:
+            if out_file.lower().endswith('.csv'):
+                out_df.to_csv(out_file, index=False)
+            else:
+                with pd.ExcelWriter(out_file, engine='openpyxl') as writer:
+                    out_df.to_excel(writer, index=False)
+        except Exception:
+            out_df.to_csv(out_file.replace('.xlsx', '.csv'), index=False)
+        return out_file
 
 class DLClassificationOutput(BaseExcelMixin):
     def load_model(self, output_folder: str, model_file_name: str):

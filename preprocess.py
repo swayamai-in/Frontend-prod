@@ -34,10 +34,20 @@ class TextPreprocess:
         self.blacklist: set[str] = set()
         logging.getLogger(__name__)
 
-    def preprocess_text(self, data: pd.DataFrame, column_name: str, selected_columns: List[str]) -> pd.DataFrame:
+    # Accept both historical signatures:
+    # (data, column_name, selected_columns) and (data, selected_columns, column_name)
+    def preprocess_text(self, data: pd.DataFrame, arg2, arg3) -> pd.DataFrame:
+        if isinstance(arg2, list) and isinstance(arg3, str):
+            selected_columns: List[str] = list(arg2)
+            column_name: str = arg3
+        else:
+            column_name = str(arg2)
+            selected_columns = list(arg3) if isinstance(arg3, (list, tuple, set)) else [str(arg3)]
+
         logging.info(f'Initial data shape: {data.shape}')
         data = data.copy()
-        data[column_name] = data[column_name].replace(['nan', None, ''], np.nan)
+        # Avoid None in to_replace list for type-checkers; pandas handles None->NaN automatically
+        data[column_name] = data[column_name].replace(['nan', ''], np.nan)
         data['Cleaned_data'] = data[column_name].apply(self.preprocess_text_steps)
         selected_columns = list(selected_columns) + ['Cleaned_data']
         logging.info(f'Data shape after cleaning: {data.shape}')
@@ -66,7 +76,7 @@ class TextPreprocess:
         # best-effort: use contractions package if present, else simple replace for common cases
         try:
             import contractions
-            return contractions.fix(text)
+            return str(contractions.fix(text))
         except Exception:
             text = re.sub(r"\bcan't\b", "cannot", text, flags=re.I)
             text = re.sub(r"\bn't\b", " not", text, flags=re.I)
@@ -110,29 +120,38 @@ class TextPreprocess:
 
 class FeaturePreprocess:
     def __init__(self) -> None:
-        self.imputer = None
-        self.scaler = None
+        self.imputer: Optional[SimpleImputer] = None
+        self.scaler: Optional[MinMaxScaler] = None
         self.categorical_mappings: Dict[str, Dict] = {}
+        self.numeric_feature_names: List[str] = []
 
     def preprocess_features(self, train_data: pd.DataFrame) -> Tuple[pd.DataFrame, List[str], List[str], List[str], Dict[str, Dict], Dict[str, float]]:
         data = train_data.copy()
         textual_cols = [c for c in data.columns if data[c].dtype == object]
-        datetime_cols = [c for c in data.columns if np.issubdtype(data[c].dtype, np.datetime64)]
-        string_to_num_cols = [c for c in data.columns if data[c].dtype == object and c not in textual_cols]
-        # frequency encode categorical-like cols (simple heuristic)
-        cat_cols_encoded = {}
+        # best-effort datetime detection using dtype.kind
+        datetime_cols = [c for c in data.columns if str(getattr(data[c].dtype, 'kind', '')) in ('M',)]
+        # reserved for API compatibility
+        string_to_num_cols: List[str] = []
+
+        # remember which columns were truly numeric in the raw training data
+        original_numeric_cols = train_data.select_dtypes(include=[np.number]).columns.tolist()
+
+        # frequency encode categorical columns
+        cat_cols_encoded: Dict[str, Dict] = {}
         for col in data.select_dtypes(include=['object', 'category']).columns:
             mapping = self.frequency_encode(data, col)
             cat_cols_encoded[col] = mapping
+            self.categorical_mappings[col] = mapping
             data[col] = data[col].map(mapping).fillna(0)
 
-        # numeric impute & scale
-        num_cols = data.select_dtypes(include=[np.number]).columns.tolist()
+        # numeric impute & scale ONLY on original numeric columns (not encoded categoricals)
+        num_cols = list(original_numeric_cols)
         if num_cols:
             self.imputer = SimpleImputer(strategy='median')
             data[num_cols] = self.imputer.fit_transform(data[num_cols])
             self.scaler = MinMaxScaler()
             data[num_cols] = self.scaler.fit_transform(data[num_cols])
+            self.numeric_feature_names = list(num_cols)
 
         numerical_cols_scaled = {c: 1.0 for c in num_cols}
         return data, textual_cols, datetime_cols, string_to_num_cols, cat_cols_encoded, numerical_cols_scaled
@@ -142,12 +161,14 @@ class FeaturePreprocess:
             data[c + '_month'] = data[c].dt.month
         return data
 
-    def string_to_numeric(self, data: pd.DataFrame):
-        # best-effort conversion
+    def string_to_numeric(self, data: pd.DataFrame, exclude: Optional[List[str]] = None):
+        _exclude_set = set(exclude or [])
         for c in data.columns:
+            if c in _exclude_set:
+                continue
             if data[c].dtype == object:
                 try:
-                    data[c] = pd.to_numeric(data[c], errors='ignore')
+                    data[c] = pd.to_numeric(data[c], errors='coerce')
                 except Exception:
                     pass
         return data
@@ -173,60 +194,46 @@ class FeaturePreprocess:
             joblib.dump(self.scaler, file_path_scaler)
 
     def impute_and_scale_col(self, data: pd.DataFrame):
+        # Align numeric columns to training set and apply imputer+scaler
         if self.imputer:
-            num_cols = data.select_dtypes(include=[np.number]).columns
-            data[num_cols] = self.imputer.transform(data[num_cols])
+            cols = self.numeric_feature_names or list(data.select_dtypes(include=[np.number]).columns)
+            X = data.reindex(columns=cols, fill_value=0)
+            X_imputed = self.imputer.transform(X.to_numpy())
+            import pandas as _pd, numpy as _np
+            X_imputed = _np.asarray(X_imputed)
+            data.loc[:, cols] = _pd.DataFrame(X_imputed, index=data.index, columns=cols)
         if self.scaler:
-            num_cols = data.select_dtypes(include=[np.number]).columns
-            data[num_cols] = self.scaler.transform(data[num_cols])
+            cols = self.numeric_feature_names or list(data.select_dtypes(include=[np.number]).columns)
+            X = data.reindex(columns=cols, fill_value=0)
+            X_scaled = self.scaler.transform(X.to_numpy())
+            import pandas as _pd, numpy as _np
+            X_scaled = _np.asarray(X_scaled)
+            data.loc[:, cols] = _pd.DataFrame(X_scaled, index=data.index, columns=cols)
         return data
 
     def preprocess_text_data(self, test_data: pd.DataFrame, datetime_cols, string_to_num_cols, textual_cols, numerical_cols_scaled):
         data = test_data.copy()
-        # apply basic conversions compatible with train
-        data = self.string_to_numeric(data)
-        # encode categorical via stored mappings if available
-        for col, mapping in self.categorical_mappings.items():
+        # First, apply saved categorical encodings (on original categorical columns)
+        for col, mapping in (self.categorical_mappings or {}).items():
             if col in data.columns:
                 data[col] = data[col].map(mapping).fillna(0)
+        # Then, safely coerce remaining object columns to numeric, excluding textual columns
+        data = self.string_to_numeric(data, exclude=list(textual_cols or []))
+        # Finally, impute and scale ONLY original numeric columns
         data = self.impute_and_scale_col(data)
         return data
 
-if __name__ == '__main__':
-    # Smoke test
-    logging.basicConfig(level=logging.INFO, format='[%(levelname)s] %(message)s')
+    # Backward compatibility alias
+    def preprocess_test_data(self, test_data: pd.DataFrame, numerical_cols_scaled=None, datetime_cols=None, string_to_num_cols=None, textual_cols=None, *_, **__):
+        return self.preprocess_text_data(
+            test_data,
+            datetime_cols=datetime_cols,
+            string_to_num_cols=string_to_num_cols,
+            textual_cols=textual_cols,
+            numerical_cols_scaled=numerical_cols_scaled,
+        )
 
-    # Build a small DataFrame
-    df = pd.DataFrame({
-        'text': [
-            "I can't believe it's not butter! Visit https://example.com now.",
-            "This is a test, with numbers 123 and single letters a b c.",
-            None,
-        ],
-        'category': ['A', 'B', 'A'],
-        'when': pd.to_datetime(['2024-01-15', '2024-02-20', '2024-03-10']),
-        'value': [1.5, np.nan, 3.0],
-    })
 
-    # Text preprocessing
-    tp = TextPreprocess()
-    df_text = tp.preprocess_text(df.copy(), 'text', selected_columns=['value'])
-    print('Cleaned text head:')
-    print(df_text[['text', 'Cleaned_data']].head())
-
-    # Feature preprocessing (train)
-    fp = FeaturePreprocess()
-    train_processed, textual_cols, datetime_cols, str2num_cols, cat_cols_encoded, num_cols_scaled = fp.preprocess_features(df.copy())
-    print('\nFeature columns created (train):')
-    print('Datetime cols:', datetime_cols)
-    print('String->num cols:', str2num_cols)
-    print('Categorical encodings:', cat_cols_encoded)
-    print('Scaled numeric cols:', num_cols_scaled)
-
-    # Feature preprocessing (test/inference)
-    test_processed = fp.preprocess_text_data(df.copy(), datetime_cols, str2num_cols, textual_cols, num_cols_scaled)
-    print('\nProcessed test head:')
-    print(test_processed.head())
 
 
 
