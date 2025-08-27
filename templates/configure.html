@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 
-{% block title %}Configure · {{ use_case }}{% endblock %}
+{% block title %}Configure · {{ use_case_label or use_case }}{% endblock %}
 
 {% block content %}
 <div class="bg-white shadow-sm rounded-lg p-6">
   <div class="mb-3">
-    <h2 class="h5 mb-1">Configure: <span class="text-primary">{{ use_case|capitalize }}</span></h2>
+  <h2 class="h5 mb-1">Configure: <span class="text-primary">{{ use_case_label or (use_case|capitalize) }}</span></h2>
     <p class="text-muted mb-0">File: <strong>{{ filename }}</strong></p>
   </div>
 

@@ -85,9 +85,9 @@ def normalize_process_return(ret):
 @app.route('/')
 def index():
     use_cases = [
-        ('classification', 'Classification (NLP)'),
-        ('clustering', 'Clustering (NLP)'),
-        ('non_nlp_clustering', 'Non-NLP Clustering'),
+        ('classification', 'Classification ( Textual Data)'),
+        ('clustering', 'Clustering (Textual Data)'),
+        ('non_nlp_clustering', 'Clustering (Numerical/Categorical Data)'),
         ('regression', 'Regression')
     ]
     return render_template('index.html', use_cases=use_cases)
@@ -154,7 +154,17 @@ def upload():
 
     columns = df.columns.tolist()
 
-    return render_template('configure.html', job_id=job_id, use_case=use_case, filename=file.filename, columns=columns)
+    # Friendly labels for use cases shown in the UI
+    use_case_labels = {
+        'classification': 'Classification ( Textual Data)',
+        'clustering': 'Clustering (Textual Data)',
+        'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
+        'regression': 'Regression',
+    }
+    key = use_case or ''
+    use_case_label = use_case_labels.get(key, key or 'Unknown')
+
+    return render_template('configure.html', job_id=job_id, use_case=use_case, use_case_label=use_case_label, filename=file.filename, columns=columns)
 
 
 @app.route('/run', methods=['POST'])
@@ -239,6 +249,16 @@ def run_job():
     except Exception:
         summary_html = str(summary) if summary is not None else None
 
+    # Friendly labels for use cases
+    use_case_labels = {
+        'classification': 'Classification ( Textual Data)',
+        'clustering': 'Clustering (Textual Data)',
+        'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
+        'regression': 'Regression',
+    }
+    key = use_case or ''
+    use_case_label = use_case_labels.get(key, key or 'Unknown')
+
     return render_template(
         'results.html',
         summary_html=summary_html,
@@ -246,6 +266,7 @@ def run_job():
         job_id=job_id,
         num_models=num_models,
         use_case=use_case,
+        use_case_label=use_case_label,
         selected_fields=fields,
         selected_label=label,
     selection_policy=selection_policy,

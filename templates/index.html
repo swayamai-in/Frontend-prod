@@ -40,6 +40,8 @@
                   Predict continuous values (e.g., price, demand, score, time).
                 {% elif val == 'clustering' %}
                   Group similar records without labels (e.g., customer segments, patterns).
+                {% elif val == 'non_nlp_clustering' %}
+                  Group similar records without labels (e.g., customer segments, patterns).
                 {% else %}
                   Select the {{ label }} pipeline.
                 {% endif %}
