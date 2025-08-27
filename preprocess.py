@@ -139,14 +139,21 @@ class FeaturePreprocess:
 
     def preprocess_features(self, train_data: pd.DataFrame) -> Tuple[pd.DataFrame, List[str], List[str], List[str], Dict[str, Dict], Dict[str, float]]:
         data = train_data.copy()
+        # First, create useful numeric features from common patterns
+        try:
+            data = self._engineer_common_numeric_features(data)
+        except Exception:
+            # continue even if feature engineering fails
+            pass
+
         textual_cols = [c for c in data.columns if data[c].dtype == object]
         # best-effort datetime detection using dtype.kind
         datetime_cols = [c for c in data.columns if str(getattr(data[c].dtype, 'kind', '')) in ('M',)]
         # reserved for API compatibility
         string_to_num_cols: List[str] = []
 
-        # remember which columns were truly numeric in the raw training data
-        original_numeric_cols = train_data.select_dtypes(include=[np.number]).columns.tolist()
+        # remember which columns are numeric after engineering
+        original_numeric_cols = data.select_dtypes(include=[np.number]).columns.tolist()
 
         # frequency encode categorical columns
         cat_cols_encoded: Dict[str, Dict] = {}
@@ -167,6 +174,60 @@ class FeaturePreprocess:
 
         numerical_cols_scaled = {c: 1.0 for c in num_cols}
         return data, textual_cols, datetime_cols, string_to_num_cols, cat_cols_encoded, numerical_cols_scaled
+
+    def _engineer_common_numeric_features(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Create numeric features from common column patterns: dates, duration, listed_in.
+        - date-like strings: add <col>_year, <col>_month when parseable
+        - duration: add duration_minutes and duration_seasons when present
+        - listed_in: add listed_in_count (number of categories)
+        """
+        df = data.copy()
+        # Parse date-like object columns into year/month
+        for col in list(df.columns):
+            s = df[col]
+            if s.dtype == object:
+                try:
+                    dt = pd.to_datetime(s, errors='coerce')
+                except Exception:
+                    dt = pd.to_datetime(s, errors='coerce')
+                valid_ratio = float((~dt.isna()).mean()) if len(dt) else 0.0
+                if valid_ratio >= 0.6:
+                    try:
+                        df[f"{col}_year"] = dt.dt.year.astype('Int64')
+                        df[f"{col}_month"] = dt.dt.month.astype('Int64')
+                    except Exception:
+                        pass
+
+        # Parse duration
+        if 'duration' in df.columns:
+            mins, seasons = self._parse_duration_series(df['duration'])
+            try:
+                df['duration_minutes'] = mins
+                df['duration_seasons'] = seasons
+            except Exception:
+                pass
+
+        # listed_in count
+        if 'listed_in' in df.columns and df['listed_in'].dtype == object:
+            try:
+                df['listed_in_count'] = df['listed_in'].fillna('').astype(str).apply(lambda x: 0 if x.strip()=='' else x.count(',') + 1)
+            except Exception:
+                pass
+
+        return df
+
+    def _parse_duration_series(self, s: pd.Series) -> Tuple[pd.Series, pd.Series]:
+        """Return (minutes, seasons) parsed from a duration string series."""
+        # Use top-level 're' import for flags
+        s_str = s.fillna('').astype(str)
+        # minutes like '90 min'
+        mins = s_str.str.extract(r'(\d+)\s*min', flags=re.IGNORECASE)[0]
+        # seasons like '2 Seasons' or '1 Season'
+        seas = s_str.str.extract(r'(\d+)\s*Season', flags=re.IGNORECASE)[0]
+        # convert to numeric (Int64 nullable), fill NA with 0
+        mins = pd.to_numeric(mins, errors='coerce').fillna(0).astype('Int64')
+        seas = pd.to_numeric(seas, errors='coerce').fillna(0).astype('Int64')
+        return mins, seas
 
     def datetime_col_to_month(self, data: pd.DataFrame):
         for c in data.select_dtypes(include=[np.datetime64]).columns:

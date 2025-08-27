@@ -47,28 +47,34 @@ def non_nlp_clustering_process(file, fields, output_folder):
     scaler_pkl_file = os.path.join(output_folder, scaler_pkl_file_name)
     preprocess.save_encodings(encoding_pkl_file, imputer_pkl_file, scaler_pkl_file)
 
-    # Drop textual columns before clustering (non-NLP)
-    if textual_cols:
-        data_numeric = data_processed.drop(columns=textual_cols, errors='ignore').reset_index(drop=True)
-        processing_logger["text_columns_dropped"] = textual_cols
-    else:
-        data_numeric = data_processed.copy()
-
-    # Build numerical feature matrix from scaled columns returned by preprocess
-    if numerical_cols_scaled:
-        numeric_cols = list(numerical_cols_scaled.keys())  # scaled column names like "col_scaled"
-        X = data_numeric[numeric_cols].values
-    else:
-        # If no numeric columns returned, try all numeric cols in dataframe
+    # Build numerical feature matrix: use all numeric columns in processed data
+    # (includes original numeric and frequency-encoded categoricals)
+    data_numeric = data_processed.copy()
+    numeric_cols = data_numeric.select_dtypes(include='number').columns.tolist()
+    if not numeric_cols:
+        # attempt to coerce object columns to numeric (best-effort)
+        dn = data_numeric.copy()
+        for c in dn.columns:
+            if dn[c].dtype == object:
+                try:
+                    dn[c] = pd.to_numeric(dn[c], errors='coerce')
+                except Exception:
+                    pass
+        data_numeric = dn
         numeric_cols = data_numeric.select_dtypes(include='number').columns.tolist()
-        X = data_numeric[numeric_cols].values if numeric_cols else None
 
-    if X is None or X.size == 0:
-        raise ValueError("No numeric features available for non-NLP clustering.")
+    if not numeric_cols:
+        raise ValueError("No numeric features available for non-NLP clustering after preprocessing and encoding.")
+
+    X = data_numeric[numeric_cols].values
 
     Results = pd.DataFrame(columns=["Model Name", "Silhouette Score", "Calinski Harabasz Score", "Davies Bouldin Score", "skew_flag", "Number of Clusters"])
 
     modelling = ClusterModel()
+    try:
+        modelling.set_output_folder(output_folder)
+    except Exception:
+        pass
 
     min_clusters = 2
     max_clusters = 12
@@ -99,11 +105,8 @@ def non_nlp_clustering_process(file, fields, output_folder):
     output_preprocess_file_path = os.path.join(output_folder, output_preprocess_file)
     output_file_path = os.path.join(output_folder, output_file)
 
-    # Build features list (original column names corresponding to scaled cols)
-    features = []
-    for scaled_col, orig_col in numerical_cols_scaled.items():
-        # stored mapping in preprocess: {scaled_col: original_col}
-        features.append(orig_col)
+    # Build features list as numeric column names actually used
+    features = list(numeric_cols)
 
     # Generate clustering output (ClusterOutput expects (data, results, output_result_file, fields)).
     # The generate_clustering_output method writes the Excel file but returns None, so return Results for the UI.
