@@ -46,8 +46,8 @@ def classification_process(file, fields, label, output_folder):
     num_rows = df.shape[0]
 
     # concatenate specified text fields
-    df["concatendated_fields"] = df[fields].astype(str).agg(' '.join, axis=1)
-    df = df.drop_duplicates(subset=['concatendated_fields', label])
+    df["concatenated_fields"] = df[fields].astype(str).agg(' '.join, axis=1)
+    df = df.drop_duplicates(subset=['concatenated_fields', label])
     processing_logger["dupliccate_input_rows_dropped"] = num_rows - df.shape[0]
 
     if df[label].nunique() < 2:
@@ -67,7 +67,7 @@ def classification_process(file, fields, label, output_folder):
     num_rows = df.shape[0]
     text_preproc = TextPreprocess()
     selected_columns = [label]
-    df = text_preproc.preprocess_text(df, 'concatendated_fields', selected_columns)
+    df = text_preproc.preprocess_text(df, 'concatenated_fields', selected_columns)
     processing_logger["preprocessing_complete"] = True
 
     # drop duplicates after preprocessing
@@ -114,8 +114,9 @@ def classification_process(file, fields, label, output_folder):
         X_test_tfidf_svd = embeddings.svd_transform(tfidf_sparse_test)
     except Exception as e:
         logging.warning("SVD failed; falling back to dense TF-IDF: %s", e)
-        X_train_tfidf_svd = tfidf_sparse_train.toarray()
-        X_test_tfidf_svd = tfidf_sparse_test.toarray()
+    import numpy as _np
+    X_train_tfidf_svd = _np.asarray(tfidf_sparse_train.todense())
+    X_test_tfidf_svd = _np.asarray(tfidf_sparse_test.todense())
 
     # --- Optional: Word2Vec (if gensim available) ---
     use_w2v = False
@@ -259,9 +260,12 @@ def classification_process(file, fields, label, output_folder):
             if f1_series.notna().any():
                 best_idx = f1_series.idxmax()
                 best_row = Results.loc[best_idx]
-                best_name = best_row["Model Name"]
-                best_params = best_row["params"]
-                best_cv_f1 = float(best_row["mean_test_f1_weighted"]) if pd.notna(best_row["mean_test_f1_weighted"]) else None
+                best_name = str(best_row.get("Model Name"))
+                best_params = str(best_row.get("params"))
+                try:
+                    best_cv_f1 = float(pd.to_numeric(pd.Series([best_row.get("mean_test_f1_weighted")])).iloc[0])
+                except Exception:
+                    best_cv_f1 = None
                 # find matching validation row for the same model
                 val_f1 = None
                 try:
@@ -271,9 +275,9 @@ def classification_process(file, fields, label, output_folder):
                 except Exception:
                     pass
                 # infer embedding tag from best name
-                if "W2V" in best_name:
+                if best_name and "W2V" in best_name:
                     best_emb_tag = "w2v"
-                elif "BERT" in best_name:
+                elif best_name and "BERT" in best_name:
                     best_emb_tag = "bert"
                 else:
                     best_emb_tag = "tfidf_svd"
@@ -306,7 +310,7 @@ def classification_process(file, fields, label, output_folder):
     customer_files = [os.path.basename(out_file)]
 
     # Also add key artifacts to Downloads: best model .pkl and label encoder .pkl
-    if best_name:
+    if bool(best_name):
         best_model_file = f"{best_name.replace(' ','_')}_model.pkl"
         best_model_path = os.path.join(output_folder, best_model_file)
         if os.path.exists(best_model_path):
@@ -317,13 +321,13 @@ def classification_process(file, fields, label, output_folder):
 
     # Optionally include embedding artifacts for TFIDF+SVD or W2V (if present)
     emb_candidates = []
-    if best_name and "TFIDF" in best_name:
+    if best_name and "TFIDF" in str(best_name):
         emb_candidates += ["tfidf_vectorizer_ngram1.pkl"]
         # include any saved svd file
         for f in os.listdir(output_folder):
             if f.startswith("tfidf_svd_") and f.endswith(".pkl"):
                 emb_candidates.append(f)
-    if best_name and "W2V" in best_name:
+    if best_name and "W2V" in str(best_name):
         emb_candidates += ["word2vec_model.pkl"]
     for f in emb_candidates:
         p = os.path.join(output_folder, f)
@@ -333,13 +337,13 @@ def classification_process(file, fields, label, output_folder):
     # Sample prediction file using the best model’s embedding
     try:
         sample_prediction_file_name = 'sample_predictions.csv'
-        if best_name:
+        if bool(best_name):
             best_model_file = f"{best_name.replace(' ','_')}_model.pkl"
             outputter.generate_test_prediction_excel(
                 X_test.reset_index(drop=True),
                 best_emb_tag,  # 'tfidf_svd' | 'w2v' | 'bert'
                 best_model_file,
-                None,
+                "",
                 label_pkl_file_name,
                 embeddings,
                 [*fields, 'Cleaned_data'],
@@ -350,6 +354,44 @@ def classification_process(file, fields, label, output_folder):
             customer_files.append(sample_prediction_file_name)
     except Exception as e:
         logging.warning("Could not produce sample predictions: %s", e)
+
+    # Create deployment collaterals (script + ssmp.conf) for NLP Classification
+    try:
+        copy_deployment_collaterals(source_dir='.', target_dir=output_folder, model="NLP Classification")
+        # Build ssmp.conf with embedding/model details
+        import configparser as _cp
+        cfg = _cp.ConfigParser()
+        cfg['DEFAULT'] = {}
+        if best_name:
+            cfg['DEFAULT']['model_pkl_file_name'] = f"{best_name.replace(' ','_')}_model.pkl"
+        # Infer embedding_name and corresponding artifacts
+        emb_name = 'tfidf_svd' if (best_name and 'TFIDF' in str(best_name)) else ('w2v' if (best_name and 'W2V' in str(best_name)) else '')
+        if emb_name:
+            cfg['DEFAULT']['embedding_name'] = emb_name
+        # Determine embedding artifacts
+        if emb_name == 'tfidf_svd':
+            cfg['DEFAULT']['embedding_pkl_file_name'] = 'tfidf_vectorizer_ngram1.pkl'
+            # try to find persisted svd file
+            svd_file = ''
+            for f in os.listdir(output_folder):
+                if f.startswith('tfidf_svd_') and f.endswith('.pkl'):
+                    svd_file = f
+                    break
+            if svd_file:
+                cfg['DEFAULT']['svd_pkl_file_name'] = svd_file
+        elif emb_name == 'w2v':
+            cfg['DEFAULT']['embedding_pkl_file_name'] = 'word2vec_model.pkl'
+        # Label encoder
+        cfg['DEFAULT']['label_pkl_file_name'] = label_pkl_file_name
+        with open(os.path.join(output_folder, 'ssmp.conf'), 'w') as fh:
+            cfg.write(fh)
+        # Ensure script + config listed as customer files
+        for f in ['deployment_script_classification.py', 'requirements.txt', 'ssmp.conf']:
+            pth = os.path.join(output_folder, f)
+            if os.path.exists(pth):
+                customer_files.append(f)
+    except Exception as _e:
+        logging.warning(f"Unable to prepare NLP Classification deployment collaterals: {_e}")
 
     processing_logger["process_complete"] = True
     processing_logger["time_taken_sec"] = time.time() - start_time

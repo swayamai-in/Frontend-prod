@@ -164,6 +164,7 @@ def run_job():
     filename = request.form.get('filename')
     fields = request.form.getlist('fields')
     label = request.form.get('label') or request.form.get('target')
+    selection_policy = request.form.get('selection_policy')
 
     job_upload_dir = os.path.join(UPLOAD_FOLDER, str(job_id))
     if not os.path.exists(job_upload_dir):
@@ -196,8 +197,9 @@ def run_job():
             )
         elif use_case == 'regression':
             from Regression import regression_process
+            # Pass optional selection_policy through to processing
             summary, customer_files, num_models = normalize_process_return(
-                regression_process(file_path, fields, label, output_job_dir)
+                regression_process(file_path, fields, label, output_job_dir, selection_policy=selection_policy)
             )
         else:
             flash('Unsupported use case')
@@ -246,6 +248,7 @@ def run_job():
         use_case=use_case,
         selected_fields=fields,
         selected_label=label,
+    selection_policy=selection_policy,
         show_processing_log=False  # hide processing log section
         # processing_logger not passed
     )

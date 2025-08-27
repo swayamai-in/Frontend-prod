@@ -48,6 +48,14 @@
           {% endfor %}
         </select>
       </div>
+      <div class="col-12 col-md-6">
+        <label for="selection_policy" class="form-label">Model selection policy</label>
+        <select name="selection_policy" id="selection_policy" class="form-select">
+          <option value="test" selected>Best on hold-out test (Adjusted R2)</option>
+          <option value="cv">Best by CV mean R2 (GridSearchCV)</option>
+        </select>
+        <div class="form-text">Pick how to choose the final model family: by hold-out test (default) or by cross-validation.</div>
+      </div>
     {% endif %}
 
     <div class="col-12 d-flex gap-2 justify-content-end">

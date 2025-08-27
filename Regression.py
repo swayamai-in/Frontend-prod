@@ -18,7 +18,7 @@ from embeddings import TextEmbeddings
 from modelling import Regression
 from output import NLPRegressionOutput, NonNLPRegressionOutput
 
-def regression_process(file, fields, target, output_folder):
+def regression_process(file, fields, target, output_folder, selection_policy: str | None = None):
     start_time = time.time()
     summary = None
     customer_files = []
@@ -270,6 +270,24 @@ def regression_process(file, fields, target, output_folder):
     # Track produced artifacts for UI download list
     produced_files = []
 
+    # Helper to pick best model family by CV results if requested
+    def _best_model_by_cv(grid_rows_list):
+        try:
+            import pandas as _pd
+            gr = _pd.DataFrame(grid_rows_list)
+            if gr.empty:
+                return None
+            # Prefer highest mean_test_r2; if rank available, use smallest rank
+            if 'rank_test_r2' in gr.columns and gr['rank_test_r2'].notna().any():
+                row = gr.sort_values('rank_test_r2', ascending=True).iloc[0]
+                return str(row.get('model_family')) if row is not None else None
+            if 'mean_test_r2' in gr.columns and gr['mean_test_r2'].notna().any():
+                row = gr.sort_values('mean_test_r2', ascending=False).iloc[0]
+                return str(row.get('model_family')) if row is not None else None
+        except Exception:
+            pass
+        return None
+
     # NLP branch
     if textual_cols:
         # create concatenated text field from original raw columns, aligned to processed indices
@@ -499,12 +517,38 @@ def regression_process(file, fields, target, output_folder):
         # Output for NLP models
         output = NLPRegressionOutput()
         output_result_file = os.path.join(output_folder, "regression_results.xlsx")
+        # First call to generate outputs (we will add run_config after knowing model filename)
+        # If selection policy is CV, compute the best model family by CV to override selection
+        selected_model_override = _best_model_by_cv(getattr(modelling, 'grid_rows', None)) if (selection_policy == 'cv') else None
         summary, model_pkl_file_name, embedding_name = output.generate_regression_excel_output(
             Results, Validation_Results, output_result_file,
             total_combinations=getattr(modelling, 'total_param_combinations', None),
             grid_rows=getattr(modelling, 'grid_rows', None),
-            final_features=features
+            final_features=features,
+            selected_model_override=selected_model_override
         )
+        # Append run_config sheet with resolved artifact names
+        try:
+            run_config = {
+                'inputs': list(fields),
+                'target': target,
+                'final_features': list(features),
+                'artifacts': [
+                    'encoding.pkl', 'imputer.pkl', 'scaler.pkl',
+                    'tfidf_vectorizer_ngram1.pkl', 'word2vec_model.pkl',
+                    str(model_pkl_file_name or '').strip()
+                ]
+            }
+            # Re-open writer minimally to append run_config sheet
+            import pandas as _pd
+            with _pd.ExcelWriter(output_result_file, engine='openpyxl', mode='a', if_sheet_exists='replace') as writer:
+                rc = _pd.DataFrame([
+                    { 'key': k, 'value': ', '.join(v) if isinstance(v, (list, tuple)) else v }
+                    for k, v in run_config.items()
+                ])
+                rc.to_excel(writer, sheet_name='run_config', index=False)
+        except Exception:
+            pass
         # track result file and model
         if output_result_file:
             produced_files.append(os.path.basename(output_result_file))
@@ -598,12 +642,31 @@ def regression_process(file, fields, target, output_folder):
             num_models = Results.shape[0]
         output = NonNLPRegressionOutput()
         output_result_file = os.path.join(output_folder, "regression_results_numerical.xlsx")
+        selected_model_override = _best_model_by_cv(getattr(modelling, 'grid_rows', None)) if (selection_policy == 'cv') else None
         summary, model_pkl_file_name, embedding_name = output.generate_regression_excel_output(
             Results, Validation_Results, output_result_file,
             total_combinations=getattr(modelling, 'total_param_combinations', None),
             grid_rows=getattr(modelling, 'grid_rows', None),
-            final_features=features
+            final_features=features,
+            selected_model_override=selected_model_override
         )
+        # Append run_config for non-NLP
+        try:
+            run_config = {
+                'inputs': list(fields),
+                'target': target,
+                'final_features': list(features),
+                'artifacts': [ 'encoding.pkl', 'imputer.pkl', 'scaler.pkl', str(model_pkl_file_name or '').strip() ]
+            }
+            import pandas as _pd
+            with _pd.ExcelWriter(output_result_file, engine='openpyxl', mode='a', if_sheet_exists='replace') as writer:
+                rc = _pd.DataFrame([
+                    { 'key': k, 'value': ', '.join(v) if isinstance(v, (list, tuple)) else v }
+                    for k, v in run_config.items()
+                ])
+                rc.to_excel(writer, sheet_name='run_config', index=False)
+        except Exception:
+            pass
         # track result file and model
         if output_result_file:
             produced_files.append(os.path.basename(output_result_file))

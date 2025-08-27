@@ -163,7 +163,7 @@ def copy_deployment_collaterals(source_dir, target_dir, model):
     """
     collaterals = {
         "NLP Classification": {
-            "deployment_scripts": "deployment_script.py",
+            "deployment_scripts": "deployment_script_classification.py",
             "requirements": "requirements.txt"
         },
         "NON NLP Classification": {
@@ -192,6 +192,10 @@ def copy_deployment_collaterals(source_dir, target_dir, model):
         },
         "DL Classification": {
             "deployment_scripts": "deployment_script_dl_classification.py",
+            "requirements": "requirements.txt"
+        },
+        "NLP Clustering": {
+            "deployment_scripts": "deployment_script_clustering.py",
             "requirements": "requirements.txt"
         },
         "Forecasting": {

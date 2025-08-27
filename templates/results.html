@@ -103,6 +103,63 @@
         <li>Use the <code>sample_predictions.csv</code> to spot-check outputs on real rows.</li>
         <li>Artifacts in Downloads include the best model <code>*.pkl</code> and <code>label_encoder.pkl</code>; load both for deployment.</li>
       </ul>
+      <p class="mb-1">Deployment (run locally after downloading artifacts to the same folder):</p>
+      <div class="position-relative">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-cls-nlp" class="language-powershell">python deployment_script_classification.py --input data.csv --output preds.csv</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-cls-nlp')">Copy</button>
+      </div>
+      <p class="mb-0">Files expected next to your input: <code>ssmp.conf</code>, best model <code>*.pkl</code>, <code>label_encoder.pkl</code>, and embedding artifact(s) like <code>tfidf_vectorizer_ngram1.pkl</code> plus <code>tfidf_svd_*.pkl</code> (if used) or <code>word2vec_model.pkl</code>.</p>
+    </div>
+  </section>
+  {% elif use_case == 'regression' %}
+  <section id="guidance" class="mb-4">
+    <h3 class="h6">How to use the regression results</h3>
+    <div class="small text-muted">
+      {% if selection_policy %}
+        <p class="mb-2">Selection policy: <code>{{ selection_policy }}</code> (test = best on hold-out Adjusted R2; cv = best by CV mean R2)</p>
+      {% endif %}
+      <p class="mb-1">The Excel file <code>regression_results*.xlsx</code> can include:</p>
+      <ul>
+        <li><strong>results</strong>: metrics computed on the held-out test set (MSE, MAE, R2, Adjusted R2).</li>
+        <li><strong>validation</strong>: per-model test metrics in a compact table.</li>
+        <li><strong>cv_grid_results</strong> (optional): GridSearchCV means/stdev across folds for all parameter combinations (used to pick hyperparameters).</li>
+        <li><strong>final_features</strong>: the final selected feature list used for training/prediction (includes engineered features).</li>
+        <li><strong>run_config</strong>: inputs/target, artifact filenames (model, encoder, imputer, scaler, and embedding if applicable).</li>
+      </ul>
+      <p class="mb-1">Deployment (run locally after downloading artifacts to the same folder):</p>
+      <ul>
+        <li><strong>NON-NLP (numeric/categorical only)</strong></li>
+      </ul>
+      <div class="position-relative">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-non-nlp" class="language-powershell">python deployment_script_regression_non_nlp.py --input data.csv --output preds.csv</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-non-nlp')">Copy</button>
+      </div>
+      <ul>
+        <li><strong>NLP/Mixed (TF‑IDF or Word2Vec + numeric)</strong></li>
+      </ul>
+      <div class="position-relative">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-mixed" class="language-powershell">python deployment_script_regression.py --input data.csv --output preds.csv</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-mixed')">Copy</button>
+      </div>
+      <p class="mb-0">Files the script expects next to your input file: <code>ssmp.conf</code>, the best model <code>*.pkl</code>, <code>encoding.pkl</code>, <code>imputer.pkl</code>, <code>scaler.pkl</code>, and, for NLP/Mixed, the embedding artifact (e.g., <code>tfidf_vectorizer_ngram1.pkl</code> or <code>word2vec_model.pkl</code>).</p>
+    </div>
+  </section>
+  {% endif %}
+  {% if use_case == 'clustering' %}
+  <section id="guidance-cluster" class="mb-4">
+    <h3 class="h6">Deploy clustering assignments</h3>
+    <div class="small text-muted">
+      <p class="mb-1">Use the deployment script to export saved cluster assignments for your data:</p>
+      <div class="position-relative">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-clu-nlp" class="language-powershell">python deployment_script_clustering.py --input data.csv --output assignments.csv</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-clu-nlp')">Copy</button>
+      </div>
+      <p class="mb-1">If a KMeans model was persisted, you can also predict clusters for brand-new rows directly:</p>
+      <div class="position-relative">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-clu-predict" class="language-powershell">python deployment_script_clustering_predict.py --input data.csv --output assignments.csv</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-clu-predict')">Copy</button>
+      </div>
+      <p class="mb-0">Files expected next to your input: <code>ssmp.conf</code> and <code>clustering_Results.xlsx</code>. This script reads the saved assignments. To recluster new data from scratch, run the pipeline again.</p>
     </div>
   </section>
   {% endif %}
@@ -118,4 +175,17 @@
     <a href="{{ url_for('index') }}" class="btn btn-outline-primary">Run another job</a>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function copyCmd(id){
+  try {
+    const el = document.getElementById(id);
+    const txt = el ? el.textContent : '';
+    if (!txt) return;
+    navigator.clipboard.writeText(txt);
+  } catch(e) { /* ignore */ }
+}
+</script>
 {% endblock %}

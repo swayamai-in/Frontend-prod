@@ -1,5 +1,6 @@
 # Core libraries
 import os
+import re
 import logging
 import traceback
 import numpy as np
@@ -20,7 +21,21 @@ from sklearn.metrics import silhouette_score, calinski_harabasz_score, davies_bo
 from scipy import sparse as _sparse
 class ClusterModel:
     def __init__(self) -> None:
-        pass
+        self.output_folder = None
+
+    def set_output_folder(self, output_folder: str):
+        """Set the folder where fitted models and artifacts can be saved."""
+        self.output_folder = output_folder
+        if self.output_folder and not os.path.exists(self.output_folder):
+            os.makedirs(self.output_folder, exist_ok=True)
+
+    def _sanitize_name(self, name: str) -> str:
+        """Make a filesystem-safe filename stem from a model name."""
+        try:
+            s = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name)).strip("_")
+            return s
+        except Exception:
+            return "model"
 
     def check_skewness(self, labels):
         return pd.Series(labels).value_counts(normalize=True).to_dict()
@@ -78,6 +93,13 @@ class ClusterModel:
                 model_name = f"KMeans (k={k}){(' ' + name_suffix) if name_suffix else ''}"
                 results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.9 for v in skew.values()) else 0, n_clusters]
                 df[model_name] = labels
+                # persist fitted model for deployment (predict on new rows)
+                try:
+                    if self.output_folder:
+                        safe = self._sanitize_name(model_name)
+                        joblib.dump(model, os.path.join(self.output_folder, f"{safe}.pkl"))
+                except Exception:
+                    logging.warning("Failed to persist KMeans model", exc_info=True)
             except Exception as e:
                 # Log full traceback and write a fallback results row with failure markers
                 logging.exception(f"KMeans failed for k={k}: {e}")
@@ -92,6 +114,13 @@ class ClusterModel:
                     model_name = f"KMeans (k={k}){(' ' + name_suffix) if name_suffix else ''}"
                     results.loc[len(results)] = [model_name, sil, cal, dav, 1 if any(v > 0.9 for v in skew.values()) else 0, n_clusters]
                     df[model_name] = labels
+                    # persist fitted model for deployment
+                    try:
+                        if self.output_folder:
+                            safe = self._sanitize_name(model_name)
+                            joblib.dump(model, os.path.join(self.output_folder, f"{safe}.pkl"))
+                    except Exception:
+                        logging.warning("Failed to persist KMeans model (fallback)", exc_info=True)
                     continue
                 except Exception as e2:
                     logging.exception(f"KMeans fallback also failed for k={k}: {e2}")

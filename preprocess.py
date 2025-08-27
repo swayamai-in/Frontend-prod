@@ -31,7 +31,8 @@ class TextPreprocess:
         retained = stopwords_to_retain or set()
         self.stopwords = STOPWORDS - retained
         self.lemmatizer = WordNetLemmatizer()
-        self.blacklist: set[str] = set()
+        self.blacklist = set()
+        self._lemmatize_enabled = True
         logging.getLogger(__name__)
 
     # Accept both historical signatures:
@@ -108,7 +109,18 @@ class TextPreprocess:
         return [t for t in tokens if t.lower() not in self.stopwords]
 
     def lemmatize_tokens(self, tokens):
-        return [self.lemmatizer.lemmatize(t) for t in tokens]
+        if not self._lemmatize_enabled:
+            return tokens
+        try:
+            return [self.lemmatizer.lemmatize(t) for t in tokens]
+        except Exception as e:
+            # If WordNet is not available or NLTK raises, disable lemmatization for this session
+            try:
+                logging.warning(f"Lemmatization disabled due to NLTK/WordNet error: {e}")
+            except Exception:
+                pass
+            self._lemmatize_enabled = False
+            return tokens
 
     def remove_blacklisted(self, tokens):
         if not self.blacklist:

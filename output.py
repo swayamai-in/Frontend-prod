@@ -183,7 +183,7 @@ class NonNlpClassificationOutput(ClassificationOutput):
 
 # Other classes kept minimal / unchanged (stubs)
 class NonNLPRegressionOutput(BaseExcelMixin):
-    def _write_results(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None):
+    def _write_results(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None, run_config: Optional[Dict[str, Any]] = None):
         # If CSV path provided, write Results CSV and a separate validation CSV; else write to Excel with two sheets
         try:
             if file_path.lower().endswith('.csv'):
@@ -226,6 +226,16 @@ class NonNLPRegressionOutput(BaseExcelMixin):
                             ff_df.to_excel(writer, sheet_name='final_features', index=False)
                     except Exception:
                         pass
+                    # Optionally write run configuration (inputs, target, artifacts)
+                    try:
+                        if isinstance(run_config, dict) and run_config:
+                            rc = pd.DataFrame([
+                                { 'key': k, 'value': ', '.join(v) if isinstance(v, (list, tuple)) else v }
+                                for k, v in run_config.items()
+                            ])
+                            rc.to_excel(writer, sheet_name='run_config', index=False)
+                    except Exception:
+                        pass
         except Exception:
             base, _ = os.path.splitext(file_path)
             try:
@@ -254,11 +264,14 @@ class NonNLPRegressionOutput(BaseExcelMixin):
                 best_name = name
         return best_name, best_val
 
-    def generate_regression_excel_output(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, *, total_combinations: Optional[int] = None, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None):
+    def generate_regression_excel_output(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, *, total_combinations: Optional[int] = None, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None, run_config: Optional[Dict[str, Any]] = None, selected_model_override: Optional[str] = None):
         # Persist results and return (summary_df, best_model_pkl_file_name, embedding_name)
-        self._write_results(Results, validation_Results, file_path, grid_rows=grid_rows, final_features=final_features)
+        self._write_results(Results, validation_Results, file_path, grid_rows=grid_rows, final_features=final_features, run_config=run_config)
         # Pick using adjusted R2 (fallback to R2 if missing)
-        best_model_name, _ = self._best_model_from_validation(validation_Results)
+        if selected_model_override:
+            best_model_name = selected_model_override
+        else:
+            best_model_name, _ = self._best_model_from_validation(validation_Results)
         if not best_model_name:
             try:
                 df = pd.DataFrame(Results)
@@ -393,7 +406,7 @@ class NonNLPRegressionOutput(BaseExcelMixin):
         return None
 
 class NLPRegressionOutput(BaseExcelMixin):
-    def _write_results(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None):
+    def _write_results(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None, run_config: Optional[Dict[str, Any]] = None):
         # If CSV, write Results CSV and separate validation CSV; else Excel sheets
         try:
             if file_path.lower().endswith('.csv'):
@@ -427,6 +440,23 @@ class NLPRegressionOutput(BaseExcelMixin):
                             gr = pd.DataFrame(grid_rows)
                             if not gr.empty:
                                 gr.to_excel(writer, sheet_name='cv_grid_results', index=False)
+                    except Exception:
+                        pass
+                    # Optionally write final selected features
+                    try:
+                        if isinstance(final_features, (list, tuple)) and len(final_features) > 0:
+                            ff_df = pd.DataFrame({'feature': list(final_features)})
+                            ff_df.to_excel(writer, sheet_name='final_features', index=False)
+                    except Exception:
+                        pass
+                    # Optionally write run configuration
+                    try:
+                        if isinstance(run_config, dict) and run_config:
+                            rc = pd.DataFrame([
+                                { 'key': k, 'value': ', '.join(v) if isinstance(v, (list, tuple)) else v }
+                                for k, v in run_config.items()
+                            ])
+                            rc.to_excel(writer, sheet_name='run_config', index=False)
                     except Exception:
                         pass
                     # Optionally write final selected features (used alongside embeddings)
@@ -473,9 +503,10 @@ class NLPRegressionOutput(BaseExcelMixin):
             return 'bert'
         return None
 
-    def generate_regression_excel_output(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, *, total_combinations: Optional[int] = None, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None):
-        self._write_results(Results, validation_Results, file_path, grid_rows=grid_rows, final_features=final_features)
-        best_model_name, _ = self._best_model_from_validation(validation_Results)
+    def generate_regression_excel_output(self, Results: pd.DataFrame, validation_Results: Dict[str, Dict[str, Any]], file_path: str, *, total_combinations: Optional[int] = None, grid_rows: Optional[pd.DataFrame] = None, final_features: Optional[list] = None, run_config: Optional[Dict[str, Any]] = None, selected_model_override: Optional[str] = None):
+        self._write_results(Results, validation_Results, file_path, grid_rows=grid_rows, final_features=final_features, run_config=run_config)
+        best_model_name_override = selected_model_override
+        best_model_name, _ = (best_model_name_override, 0.0) if best_model_name_override else self._best_model_from_validation(validation_Results)
         if not best_model_name:
             try:
                 df = pd.DataFrame(Results)
