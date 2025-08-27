@@ -27,7 +27,10 @@
           <option value="{{ c }}">{{ c }}</option>
         {% endfor %}
       </select>
-      <div class="form-text">Use Ctrl/Cmd to select multiple fields. Or use the buttons to select/clear all.</div>
+  <div class="form-text">Use Ctrl/Cmd to select multiple fields. Or use the buttons to select/clear all.</div>
+  {% if use_case == 'sentiment' %}
+  <div id="sentiment-one-field-hint" class="small mt-1 text-danger">For Sentiment Analysis, select exactly one text field.</div>
+  {% endif %}
     </div>
 
     {% if use_case == 'classification' %}
@@ -55,6 +58,25 @@
           <option value="cv">Best by CV mean R2 (GridSearchCV)</option>
         </select>
         <div class="form-text">Pick how to choose the final model family: by hold-out test (default) or by cross-validation.</div>
+      </div>
+    {% endif %}
+
+    {% if use_case == 'sentiment' %}
+      <div class="col-12 col-md-6">
+        <label for="sentiment_profile" class="form-label">Model profile</label>
+        <select name="sentiment_profile" id="sentiment_profile" class="form-select">
+          <option value="fast_general" selected>Fast general (DistilBERT)</option>
+          <option value="accurate_general">Accurate general (RoBERTa/BERT)</option>
+          <option value="financial">Financial domain (FinBERT)</option>
+          <option value="multilingual">Multilingual (XLM-R)</option>
+        </select>
+        <div class="form-text">Choose speed vs. accuracy or a domain/multilingual model.</div>
+      </div>
+      <div class="col-12">
+        <div class="alert alert-info small">
+          For Sentiment Analysis, select one text field in the "Select fields" list above.
+          Input must be text. Output will contain the original text, a sentiment label, and a confidence score.
+        </div>
       </div>
     {% endif %}
 
@@ -90,10 +112,49 @@
 </div>
 
 <script>
-  document.querySelector('form').addEventListener('submit', function() {
+  (function(){
+    const form = document.querySelector('form');
     const runButton = document.getElementById('run-button');
-    runButton.disabled = true;
-    runButton.innerHTML = `<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Running...`;
-  });
+    const useCase = '{{ use_case }}';
+    const fieldsEl = document.getElementById('fields');
+    const hint = document.getElementById('sentiment-one-field-hint');
+
+    function selectedCount() {
+      if (!fieldsEl) return 0;
+      // Works for native select; if enhanced by Choices, the original select still has selectedOptions
+      return fieldsEl.selectedOptions ? fieldsEl.selectedOptions.length : (Array.from(fieldsEl.options).filter(o => o.selected).length);
+    }
+
+    function validateSentiment() {
+      if (useCase !== 'sentiment') return true;
+      const ok = selectedCount() === 1;
+      if (hint) {
+        hint.classList.toggle('text-danger', !ok);
+        hint.classList.toggle('text-muted', ok);
+        hint.textContent = ok ? '1 field selected.' : 'For Sentiment Analysis, select exactly one text field.';
+      }
+      if (runButton) runButton.disabled = !ok;
+      return ok;
+    }
+
+    // Initial state
+    validateSentiment();
+    if (fieldsEl) {
+      fieldsEl.addEventListener('change', validateSentiment);
+      fieldsEl.addEventListener('input', validateSentiment);
+    }
+
+    form.addEventListener('submit', function(e) {
+      if (useCase === 'sentiment' && !validateSentiment()) {
+        // block submit if invalid
+        e.preventDefault();
+        e.stopPropagation();
+        return false;
+      }
+      // proceed with spinner
+      runButton.disabled = true;
+      runButton.innerHTML = `<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Running...`;
+    });
+  })();
 </script>
 {% endblock %}

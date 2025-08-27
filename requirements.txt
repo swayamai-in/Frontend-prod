@@ -13,6 +13,7 @@ pyod
 
 # Optional (auto-skipped if missing)
 # gensim
-# transformers
-# torch
+transformers
+torch
+sentencepiece
 # xgboost

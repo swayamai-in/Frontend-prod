@@ -4,6 +4,16 @@
 
 {% block content %}
 <div class="bg-white shadow-sm rounded-lg p-6">
+  <style>
+    /* Compact per-row upload widgets */
+    td .uc-file.form-control.form-control-sm {
+      padding: 0.15rem 0.5rem;
+      height: calc(1.5em + 0.5rem + 2px);
+      font-size: 0.85rem;
+    }
+    td .uc-controls { gap: .5rem; }
+    td .uc-filename { max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: middle; }
+  </style>
   <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
       <h1 class="h4 mb-0">Run a model</h1>
@@ -14,86 +24,70 @@
     </div>
   </div>
 
-  <form method="post" action="/upload" enctype="multipart/form-data" class="row g-4">
-    <div class="col-12 col-lg-8">
-      <label class="form-label">Use case</label>
-      <div class="table-responsive">
-        <table class="table table-hover align-middle mb-2">
-          <thead>
-            <tr>
-              <th style="width: 80px;">Select</th>
-              <th>Use case</th>
-              <th>Description</th>
-            </tr>
-          </thead>
-          <tbody>
+  <div class="table-responsive">
+  <table class="table table-hover align-middle mb-2">
+      <thead>
+        <tr>
+          <th>Use case</th>
+          <th>Description</th>
+      <th style="width: 300px;">Upload & Next</th>
+        </tr>
+      </thead>
+      <tbody>
             {% for val, label in use_cases %}
-            <tr class="use-case-row" style="cursor: pointer;">
-              <td>
-                <input type="radio" name="use_case" value="{{ val }}" {% if loop.first %}checked{% endif %} />
-              </td>
-              <td><strong>{{ label }}</strong></td>
-              <td class="text-muted small">
-                {% if val == 'classification' %}
-                  Predict categories (e.g., churn yes/no, fraud vs. not fraud, spam vs. ham).
-                {% elif val == 'regression' %}
-                  Predict continuous values (e.g., price, demand, score, time).
-                {% elif val == 'clustering' %}
-                  Group similar records without labels (e.g., customer segments, patterns).
-                {% elif val == 'non_nlp_clustering' %}
-                  Group similar records without labels (e.g., customer segments, patterns).
-                {% elif val == 'anomaly_numeric' %}
-                  Detect anomalies/outliers in numeric data using multiple detectors.
-                {% else %}
-                  Select the {{ label }} pipeline.
-                {% endif %}
-              </td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <div class="form-text">Select a use case on the left, choose your file on the right, then click Next.</div>
-    </div>
-
-    <div class="col-12 col-lg-4">
-      <div class="border rounded p-3 h-100 d-flex flex-column justify-content-between" style="min-height: 180px;">
-        <div>
-          <label for="file" class="form-label">Upload data</label>
-          <input type="file" class="form-control" name="file" id="file" accept=".csv, .xls, .xlsx" data-maxsize="52428800" />
-          <div class="form-text">CSV or Excel · Max 50 MB</div>
-        </div>
-        <div class="d-flex justify-content-end mt-3">
-          <button type="submit" id="next-button" class="btn btn-primary" disabled title="Select a file to continue"><i class="bi bi-arrow-right-circle me-1"></i>Next</button>
-        </div>
-      </div>
-    </div>
-  </form>
+        <tr>
+          <td><strong>{{ label }}</strong></td>
+          <td class="text-muted small">
+            {% if val == 'classification' %}
+              Predict categories (e.g., churn yes/no, fraud vs. not fraud, spam vs. ham).
+            {% elif val == 'regression' %}
+              Predict continuous values (e.g., price, demand, score, time).
+            {% elif val == 'clustering' %}
+              Group similar records without labels (e.g., customer segments, patterns).
+            {% elif val == 'non_nlp_clustering' %}
+              Group similar records without labels (e.g., customer segments, patterns).
+            {% elif val == 'anomaly_numeric' %}
+              Detect anomalies/outliers in numeric data using multiple detectors.
+                {% elif val == 'sentiment' %}
+                  Analyze sentiment of text (fast, accurate, financial, or multilingual profiles).
+            {% else %}
+              Select the {{ label }} pipeline.
+            {% endif %}
+          </td>
+          <td>
+            <form method="post" action="/upload" enctype="multipart/form-data" class="d-flex align-items-center uc-form uc-controls">
+              <input type="hidden" name="use_case" value="{{ val }}" />
+              <input type="file" class="form-control form-control-sm uc-file" name="file" accept=".csv, .xls, .xlsx" data-maxsize="52428800" style="max-width: 180px;" />
+              <button type="submit" class="btn btn-sm btn-primary uc-next" disabled title="Select a file to continue" aria-label="Next">
+                <i class="bi bi-arrow-right-circle"></i>
+              </button>
+            </form>
+            <div class="form-text">CSV or Excel · Max 50 MB</div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
  
 {% endblock %}
 
 {% block scripts %}
 <script>
-  // Make clicking the row select the corresponding radio button
-  document.querySelectorAll('tr.use-case-row').forEach(function(row){
-    row.addEventListener('click', function(e){
-      var radio = row.querySelector('input[type="radio"][name="use_case"]');
-      if(radio){ radio.checked = true; }
-    });
-  });
-
-  // Enable Next button only when a file is selected
-  (function(){
-    const fileInput = document.getElementById('file');
-    const nextBtn = document.getElementById('next-button');
-    if(!fileInput || !nextBtn) return;
-    function updateNext() {
-      const hasFile = fileInput.files && fileInput.files.length > 0;
-      nextBtn.disabled = !hasFile;
+  // Per-row: enable Next when a file is selected; add a tiny spinner on submit
+  document.querySelectorAll('.uc-form').forEach(function(frm){
+    const fileInput = frm.querySelector('.uc-file');
+    const nextBtn = frm.querySelector('.uc-next');
+    if(fileInput && nextBtn){
+      const update = () => { nextBtn.disabled = !(fileInput.files && fileInput.files.length > 0); };
+      update();
+      fileInput.addEventListener('change', update);
+      frm.addEventListener('submit', function(){
+        nextBtn.disabled = true;
+        nextBtn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+      });
     }
-    updateNext();
-    fileInput.addEventListener('change', updateNext);
-  })();
+  });
 </script>
 {% endblock %}

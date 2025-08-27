@@ -87,6 +87,7 @@ def index():
     use_cases = [
         ('classification', 'Classification ( Textual Data)'),
         ('clustering', 'Clustering (Textual Data)'),
+    ('sentiment', 'Sentiment Analysis (Text)'),
         ('non_nlp_clustering', 'Clustering (Numerical/Categorical Data)'),
     ('anomaly_numeric', 'Anomaly Detection (Numerical Data)'),
         ('regression', 'Regression')
@@ -159,6 +160,7 @@ def upload():
     use_case_labels = {
         'classification': 'Classification ( Textual Data)',
         'clustering': 'Clustering (Textual Data)',
+    'sentiment': 'Sentiment Analysis (Text)',
         'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
     'anomaly_numeric': 'Anomaly Detection (Numerical Data)',
         'regression': 'Regression',
@@ -179,6 +181,7 @@ def run_job():
     selection_policy = request.form.get('selection_policy')
     anomaly_mode = request.form.get('anomaly_mode') or 'all'
     index_column = request.form.get('index_column') or ''
+    sentiment_profile = request.form.get('sentiment_profile') or 'fast_general'
 
     job_upload_dir = os.path.join(UPLOAD_FOLDER, str(job_id))
     if not os.path.exists(job_upload_dir):
@@ -208,6 +211,13 @@ def run_job():
             from non_nlp_clustering import non_nlp_clustering_process
             summary, customer_files, num_models = normalize_process_return(
                 non_nlp_clustering_process(file_path, fields, output_job_dir)
+            )
+        elif use_case == 'sentiment':
+            from sentiment_analysis import sentiment_analysis_process
+            # Use the first selected field as the text column
+            text_column = (fields[0] if fields else '')
+            summary, customer_files, num_models = normalize_process_return(
+                sentiment_analysis_process(file_path, text_column, output_job_dir, profile=sentiment_profile)
             )
         elif use_case == 'regression':
             from Regression import regression_process
@@ -268,6 +278,7 @@ def run_job():
     use_case_labels = {
         'classification': 'Classification ( Textual Data)',
         'clustering': 'Clustering (Textual Data)',
+    'sentiment': 'Sentiment Analysis (Text)',
         'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
     'anomaly_numeric': 'Anomaly Detection (Numerical Data)',
         'regression': 'Regression',
