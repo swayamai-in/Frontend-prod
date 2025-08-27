@@ -270,9 +270,43 @@ def run_job():
 
     # Prepare summary HTML (be strict to avoid calling methods on None)
     summary_html = None
+    best_model_name = None
+    best_model_params_compact = None
     try:
         if isinstance(summary, pd.DataFrame):
-            summary_html = summary.to_html(classes='table table-striped', index=False, escape=False)
+            df_display = summary.copy()
+            # Hide verbose parameters from UI if present
+            for col in ['params', 'Params', 'hyperparameters', 'est_params']:
+                if col in df_display.columns:
+                    df_display = df_display.drop(columns=[col])
+            summary_html = df_display.to_html(classes='table table-striped', index=False, escape=False)
+
+            # Extract compact best-model info for non_nlp_classification
+            try:
+                if use_case == 'non_nlp_classification' and 'is_best' in summary.columns:
+                    best_rows = summary[summary['is_best'] == True]
+                    if not best_rows.empty:
+                        row = best_rows.iloc[0]
+                        best_model_name = str(row.get('model', '')) or None
+                        # parse params JSON if present
+                        params_json = row.get('params', None)
+                        compact = None
+                        if isinstance(params_json, str) and params_json:
+                            import json as _json
+                            try:
+                                p = _json.loads(params_json)
+                                # pick a few key params if available
+                                keys = ['n_estimators', 'max_depth', 'learning_rate', 'C', 'gamma', 'alpha', 'penalty', 'max_features']
+                                items = []
+                                for k in keys:
+                                    if k in p:
+                                        items.append(f"{k}={p[k]}")
+                                compact = ', '.join(items) if items else None
+                            except Exception:
+                                compact = None
+                        best_model_params_compact = compact
+            except Exception:
+                pass
         elif summary is None:
             summary_html = None
         elif isinstance(summary, (list, dict)):
@@ -308,6 +342,8 @@ def run_job():
     selection_policy=selection_policy,
     anomaly_mode=anomaly_mode,
     index_column=index_column,
+    best_model_name=best_model_name,
+    best_model_params_compact=best_model_params_compact,
         show_processing_log=False  # hide processing log section
         # processing_logger not passed
     )

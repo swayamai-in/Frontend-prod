@@ -16,4 +16,4 @@ pyod
 transformers
 torch
 sentencepiece
-# xgboost
+xgboost

@@ -49,6 +49,17 @@
                 <td>{{ selected_label }}</td>
               </tr>
             {% endif %}
+            {% if use_case == 'non_nlp_classification' and best_model_name %}
+              <tr>
+                <th scope="row">Best model</th>
+                <td>
+                  <div><strong>{{ best_model_name }}</strong></div>
+                  {% if best_model_params_compact %}
+                    <div class="text-muted small">{{ best_model_params_compact }}</div>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endif %}
           </tbody>
         </table>
       </div>
