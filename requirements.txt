@@ -11,6 +11,10 @@ nltk
 # Anomaly detection
 pyod
 
+# Testing
+pytest
+beautifulsoup4
+
 # Optional (auto-skipped if missing)
 # gensim
 transformers
