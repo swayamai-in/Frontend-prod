@@ -6,9 +6,14 @@
 <div class="bg-white shadow-sm rounded-lg p-6">
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h2 class="h5 mb-0">Results</h2>
-    {% if num_models is not none %}
-      <small class="text-muted">Models trained: <strong>{{ num_models }}</strong></small>
-    {% endif %}
+    <div class="d-flex align-items-center gap-2">
+      {% if num_models is not none %}
+        <small class="text-muted">Models trained: <strong>{{ num_models }}</strong></small>
+      {% endif %}
+      <button type="button" class="btn btn-sm btn-outline-info" data-bs-toggle="modal" data-bs-target="#accuracyTipsModal">
+        <i class="bi bi-lightbulb me-1"></i> Improve accuracy
+      </button>
+    </div>
   </div>
 
   {% if error %}
@@ -174,10 +179,34 @@
   <div class="d-flex justify-content-end">
     <a href="{{ url_for('index') }}" class="btn btn-outline-primary">Run another job</a>
   </div>
+  <!-- Accuracy Tips Modal -->
+  <div class="modal fade" id="accuracyTipsModal" tabindex="-1" aria-labelledby="accuracyTipsModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="accuracyTipsModalLabel">Improve model accuracy</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-3">Consider these practical steps to improve performance on your next run:</p>
+        <ul>
+          <li><strong>Manage outliers:</strong> Detect and mitigate extreme values using IQR/z-score rules, winsorization, or robust scalers. Outliers can distort loss and feature scaling.</li>
+          <li><strong>Increase dataset size:</strong> More representative data reduces variance and improves generalization. Add labeled examples, cover rare classes, or augment safely.</li>
+          <li><strong>Create meaningful features:</strong> Engineer domain-informed signals (ratios, interactions, log/box-cox transforms, date parts). For text, consider better embeddings or cleaning.</li>
+          <li><strong>Select relevant features:</strong> Remove leaky or redundant variables, reduce multicollinearity, and focus on impactful predictors (filter/embedded methods, importance ranks).</li>
+        </ul>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+  </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
+{{ super() }}
 <script>
 function copyCmd(id){
   try {

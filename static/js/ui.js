@@ -82,6 +82,20 @@ document.addEventListener('DOMContentLoaded', function(){
         if(selectAllBtn) selectAllBtn.addEventListener('click', selectAllFields);
         if(clearAllBtn) clearAllBtn.addEventListener('click', clearAllFields);
       }
+
+      // Enhance single-select for use case on the landing page to avoid native select color issues
+      var useCase = $('#use_case');
+      if(useCase){
+        try{
+          new Choices(useCase, {
+            searchEnabled: false,
+            shouldSort: false,
+            itemSelectText: '',
+            allowHTML: false,
+            placeholder: false
+          });
+        }catch(e){ console.warn('Choices init for use_case failed', e); }
+      }
     }
   }catch(e){console.warn('Choices init failed', e);}
 
