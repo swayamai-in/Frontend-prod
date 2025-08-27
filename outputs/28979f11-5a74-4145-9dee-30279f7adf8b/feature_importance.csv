@@ -1,0 +1,9 @@
+feature,importance
+Account_Balance,0.00268078533621019
+Account_Balance_sq,0.0017757590389554973
+Failed_Transaction_Count_7d,0.0013111957453374613
+Transaction_Amount*Avg_Transaction_Amount_7d,0.0010676222090069817
+Transaction_Distance,0.001030956991125694
+Account_Balance*Avg_Transaction_Amount_7d,0.0009105862018998301
+Account_Balance*Transaction_Distance,0.000481479784042063
+Transaction_Amount*Failed_Transaction_Count_7d,8.445452430318355e-05

@@ -43,10 +43,15 @@ def predict_assignments(input_path: str, output_path: str, base_dir: str | None 
     if not os.path.exists(res_path):
         raise FileNotFoundError(f"Results workbook not found: {res_path}")
 
-    # Prefer 'top3_clusters' sheet if present, else 'clusters'
+    # Prefer 'Top 3 clusters' sheet if present, else legacy 'top3_clusters', else 'clusters'
     try:
         xl = pd.ExcelFile(res_path)
-        sheet = 'top3_clusters' if 'top3_clusters' in xl.sheet_names else 'clusters'
+        if 'Top 3 clusters' in xl.sheet_names:
+            sheet = 'Top 3 clusters'
+        elif 'top3_clusters' in xl.sheet_names:
+            sheet = 'top3_clusters'
+        else:
+            sheet = 'clusters'
         df_res = xl.parse(sheet)
     except Exception as e:
         raise RuntimeError(f"Failed to read results workbook: {e}")

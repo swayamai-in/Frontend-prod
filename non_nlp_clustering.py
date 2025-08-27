@@ -41,6 +41,9 @@ def non_nlp_clustering_process(file, fields, output_folder):
     # preprocess_features returns (data, textual_cols, datetime_cols, string_to_num_cols, categorical_cols_encoded, numerical_cols_scaled)
     data_processed, textual_cols, datetime_cols, string_to_num_cols, categorical_cols_encoded, numerical_cols_scaled = preprocess.preprocess_features(data)
 
+    # Track original processed columns to later identify newly added cluster columns
+    original_processed_cols = list(data_processed.columns)
+
     # Save encodings/imputer/scaler artifacts
     encoding_pkl_file_name = 'encoding.pkl'
     imputer_pkl_file_name = 'imputer.pkl'
@@ -151,8 +154,15 @@ def non_nlp_clustering_process(file, fields, output_folder):
         display_summary = temp_results.sort_values('Combined Score', ascending=False).head(3)
 
     # Merge cluster columns onto the original rows so Excel shows all original columns
-    model_cols = [c for c in data_clustered.columns if c not in data_processed.columns]
-    output_df = pd.concat([original_rows.reset_index(drop=True), data_clustered[model_cols].reset_index(drop=True)], axis=1)
+    # Identify cluster columns as the new columns added by clustering (vs the original processed columns)
+    model_cols = [c for c in data_clustered.columns if c not in original_processed_cols]
+    output_df = pd.concat(
+        [
+            original_rows.reset_index(drop=True),
+            data_clustered[model_cols].reset_index(drop=True) if model_cols else pd.DataFrame(index=original_rows.index),
+        ],
+        axis=1,
+    )
 
     output = ClusterOutput()
 
@@ -164,7 +174,7 @@ def non_nlp_clustering_process(file, fields, output_folder):
     # Build features list as numeric column names actually used
     features = list(numeric_cols)
 
-    # Generate clustering output: 'clusters' has all models; 'top2-Cluster' has only top-3 models
+    # Generate clustering output: 'clusters' has all models; 'Top 3 clusters' has only top-3 models
     output.generate_clustering_output(output_df, Results, output_preprocess_file_path, list(fields), top_models=display_summary if not display_summary.empty else Results.head(3))
     # UI summary: show only top-3
     summary = display_summary if not display_summary.empty else Results.head(3)

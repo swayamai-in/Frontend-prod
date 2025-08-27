@@ -58,9 +58,9 @@ class ClusterOutput(BaseExcelMixin):
         """
         Persist clustering outputs into an Excel workbook:
         - 'clusters': table of all evaluated models and their metrics (results)
-        - 'top2-Cluster': original/input columns plus per-row cluster labels for the top models
+        - 'Top 3 clusters': original/input columns plus per-row cluster labels for the top 3 models
 
-        If top_models is provided, it's used to choose which model columns to include in 'top2-Cluster'.
+        If top_models is provided, it's used to choose which model columns to include in 'Top 3 clusters'.
         Otherwise, falls back to using 'results'.
         """
         with pd.ExcelWriter(output_result_file, engine='openpyxl') as writer:
@@ -80,16 +80,65 @@ class ClusterOutput(BaseExcelMixin):
                     except Exception:
                         src = results
 
-                model_cols: list = []
+                # Build robust mapping from model names -> actual dataframe columns
+                model_cols: list[str] = []
                 if src is not None and hasattr(src, 'empty') and not src.empty and 'Model Name' in src.columns:
-                    model_names = [str(m) for m in src['Model Name'].tolist()]
-                    # Keep only cluster columns that actually exist in data
-                    model_cols = [m for m in model_names if m in data.columns]
+                    # Normalize helper to increase matching tolerance
+                    def _norm(s: str) -> str:
+                        s = str(s)
+                        s = s.strip().lower()
+                        # remove spaces and common punctuation
+                        s = re.sub(r"[\s\-_.()\[\]]+", "", s)
+                        return s
 
-                # Include all original columns present in data; append top model cluster cols if present
-                base_cols = [c for c in data.columns if c not in model_cols]
+                    model_names = [str(m) for m in src['Model Name'].tolist()]
+                    # First, try exact matches
+                    exact_hits = [m for m in model_names if m in data.columns]
+                    # If some are missing, try normalized matching against data.columns
+                    if len(exact_hits) < len(model_names):
+                        norm_to_col = {}
+                        for c in data.columns:
+                            norm_to_col[_norm(c)] = c
+                        for m in model_names:
+                            if m in data.columns:
+                                continue
+                            nm = _norm(m)
+                            if nm in norm_to_col:
+                                exact_hits.append(norm_to_col[nm])
+                    # Preserve original order and drop duplicates
+                    seen = set()
+                    for c in exact_hits:
+                        if c not in seen:
+                            seen.add(c)
+                            model_cols.append(c)
+
+                # Identify all model columns present in data (based on results table) to separate original columns
+                all_model_cols: list[str] = []
+                try:
+                    if 'Model Name' in results.columns:
+                        candidate_names = [str(m) for m in results['Model Name'].tolist()]
+                        all_model_cols = [m for m in candidate_names if m in data.columns]
+                except Exception:
+                    all_model_cols = []
+
+                # Original/base columns = everything except any clustering model columns
+                base_cols = [c for c in data.columns if c not in set(all_model_cols)]
+                # Final Top 3 view = original columns + only the selected top model columns (if any)
                 top_df = data[base_cols + model_cols].copy()
-                top_df.to_excel(writer, sheet_name=_sanitize_sheet_name('Top 3 clusters'), index=False)
+
+                # Also add 3 summary columns with the cluster number per row for Top 1/2/3 models
+                try:
+                    for idx, mcol in enumerate(model_cols[:3], start=1):
+                        safe_col = str(mcol)
+                        if safe_col in data.columns:
+                            top_df[f'Top {idx} cluster'] = data[safe_col].values
+                except Exception:
+                    pass
+
+                # Write the primary Top 3 sheet
+                top3_sheet = _sanitize_sheet_name('Top 3 clusters')
+                top_df.to_excel(writer, sheet_name=top3_sheet, index=False)
+                # Do not write legacy alias to avoid duplicate sheets; deployment script already supports fallback
             except Exception as e:
                 logging.error(f"Failed to write Top 3 clusters sheet: {e}")
 
