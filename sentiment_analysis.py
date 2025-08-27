@@ -28,9 +28,18 @@ def _load_dataframe(file_path: str) -> pd.DataFrame:
         raise ValueError('Unsupported file format. Please upload CSV or Excel.')
 
 
-def _standardize_label(label: str) -> str:
-    # Normalize common label variants
+def _standardize_label(label: str, id2label: dict | None = None) -> str:
+    """Map model-specific labels to one of: positive | neutral | negative.
+    Handles LABEL_N via id2label if provided.
+    """
     l = str(label).strip()
+    # Map 'LABEL_0/1/2' via id2label if possible
+    if l.upper().startswith('LABEL_') and id2label:
+        try:
+            idx = int(l.split('_')[-1])
+            l = str(id2label.get(idx, l))
+        except Exception:
+            pass
     l_up = l.upper()
     if 'POS' in l_up:
         return 'positive'
@@ -42,7 +51,7 @@ def _standardize_label(label: str) -> str:
     return l.lower()
 
 
-def sentiment_analysis_process(file_path: str, text_column: str, output_folder: str, profile: str = 'fast_general'):
+def sentiment_analysis_process(file_path: str, text_column: str, output_folder: str, profile: str = 'fast_general', neutral_band: bool = False):
     """
     Run sentiment analysis over a text column using a selected pretrained model profile.
 
@@ -66,6 +75,13 @@ def sentiment_analysis_process(file_path: str, text_column: str, output_folder: 
     mdl = AutoModelForSequenceClassification.from_pretrained(model_id)
     tf = import_module('transformers')
     nlp: Any = tf.pipeline('sentiment-analysis', model=mdl, tokenizer=tok)
+    id2label = getattr(getattr(mdl, 'config', None), 'id2label', None)
+    try:
+        # normalize keys to int in case they're strings
+        if isinstance(id2label, dict):
+            id2label = {int(k): v for k, v in id2label.items()}
+    except Exception:
+        pass
 
     texts = df[text_column].astype(str).fillna("").tolist()
 
@@ -76,8 +92,14 @@ def sentiment_analysis_process(file_path: str, text_column: str, output_folder: 
         chunk = texts[i:i+bs]
         preds = nlp(chunk, truncation=True)
         for p in preds:
-            label = _standardize_label(p.get('label', ''))
+            raw_label = p.get('label', '')
             score = float(p.get('score', 0.0))
+            label = _standardize_label(raw_label, id2label)
+            # Optional neutral band for binary profiles
+            if neutral_band and profile in ('fast_general', 'accurate_general'):
+                # Treat low-confidence predictions around 0.5 as neutral (band: 0.45–0.55)
+                if 0.45 <= score <= 0.55:
+                    label = 'neutral'
             results.append((label, score))
 
     out_df = pd.DataFrame({

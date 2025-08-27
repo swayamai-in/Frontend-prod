@@ -182,6 +182,7 @@ def run_job():
     anomaly_mode = request.form.get('anomaly_mode') or 'all'
     index_column = request.form.get('index_column') or ''
     sentiment_profile = request.form.get('sentiment_profile') or 'fast_general'
+    neutral_band = bool(request.form.get('neutral_band'))
 
     job_upload_dir = os.path.join(UPLOAD_FOLDER, str(job_id))
     if not os.path.exists(job_upload_dir):
@@ -217,7 +218,7 @@ def run_job():
             # Use the first selected field as the text column
             text_column = (fields[0] if fields else '')
             summary, customer_files, num_models = normalize_process_return(
-                sentiment_analysis_process(file_path, text_column, output_job_dir, profile=sentiment_profile)
+                sentiment_analysis_process(file_path, text_column, output_job_dir, profile=sentiment_profile, neutral_band=neutral_band)
             )
         elif use_case == 'regression':
             from Regression import regression_process
