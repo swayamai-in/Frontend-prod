@@ -1,0 +1,18 @@
+# Core runtime
+flask
+pandas
+numpy
+scipy
+scikit-learn
+openpyxl
+joblib
+nltk
+
+# Anomaly detection
+pyod
+
+# Optional (auto-skipped if missing)
+# gensim
+# transformers
+# torch
+# xgboost
