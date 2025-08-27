@@ -67,6 +67,16 @@
         </select>
         <div class="form-text">Choose whether to treat all numeric columns jointly or run detection per column.</div>
       </div>
+      <div class="col-12 col-md-6">
+        <label for="index_column" class="form-label">Index column (optional)</label>
+        <select name="index_column" id="index_column" class="form-select">
+          <option value="">None (use row number)</option>
+          {% for c in columns %}
+            <option value="{{ c }}">{{ c }}</option>
+          {% endfor %}
+        </select>
+        <div class="form-text">Pick a column to use as the row identifier in outputs (e.g., ID, reference number).</div>
+      </div>
       <div class="col-12">
         <div class="alert alert-info small">Output will include anomalies CSV and an Excel summary. In multivariate mode, artifacts (imputer, scaler, model) are saved for deployment.</div>
       </div>

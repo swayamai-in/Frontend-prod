@@ -94,7 +94,13 @@ def _pick_best(results: Dict[str, Dict[str, Any]]) -> str:
     return best_name or list(results.keys())[0]
 
 
-def anomaly_detection_numeric_process(file_path: str, fields: List[str], output_folder: str, mode: str = 'all'):
+def anomaly_detection_numeric_process(
+    file_path: str,
+    fields: List[str],
+    output_folder: str,
+    mode: str = 'all',
+    index_column: str | None = None,
+):
     """
     Run anomaly detection on numeric data using multiple detectors and select the best
     by silhouette score (then Calinski–Harabasz as tie-breaker).
@@ -104,6 +110,7 @@ def anomaly_detection_numeric_process(file_path: str, fields: List[str], output_
     - fields: selected fields (can be empty to use all columns)
     - output_folder: where to write artifacts
     - mode: 'all' to use all numeric features; 'per_column' to run each numeric feature individually
+    - index_column: optional column name from the input to include as an identifier in outputs
 
     Returns tuple: (summary_df, [list of output filenames], num_models)
     """
@@ -122,7 +129,13 @@ def anomaly_detection_numeric_process(file_path: str, fields: List[str], output_
             raise ValueError('No numeric columns available for per-column anomaly detection.')
 
         summary_rows = []
-        result_frames = []
+        # base frame with chosen identifier (index_column) or the DataFrame index
+        base_out = pd.DataFrame(index=df.index)
+        if index_column and index_column in df.columns:
+            base_out[index_column] = df[index_column].values
+        else:
+            base_out['index'] = df.index
+        result_frames = [base_out]
         for col in num_cols:
             sub_df = df[[col]].copy()
             # prepare
@@ -134,12 +147,12 @@ def anomaly_detection_numeric_process(file_path: str, fields: List[str], output_
             results = _fit_models(X)
             best = _pick_best(results)
             r = results[best]
+            # include original value of this column along with flags and scores
             pred = pd.DataFrame({
-                'index': df.index,
+                col: df[col].values,
                 f'{col}_is_anomaly': r['labels'],
                 f'{col}_score': r['scores']
-            })
-            pred.set_index('index', inplace=True)
+            }, index=df.index)
             result_frames.append(pred)
 
             summary_rows.append({
@@ -157,7 +170,9 @@ def anomaly_detection_numeric_process(file_path: str, fields: List[str], output_
 
         combined = pd.concat(result_frames, axis=1)
         combined_out = op.join(output_folder, 'anomalies_per_column.csv')
-        combined.to_csv(combined_out, index=True)
+        # Write without DataFrame index; identifier column already included
+        combined.reset_index(drop=True, inplace=True) if 'index' in combined.columns else None
+        combined.to_csv(combined_out, index=False)
         outputs.append(op.basename(combined_out))
 
         # For per-column mode, we do not export a single model; users may rerun for a chosen column.
@@ -172,6 +187,12 @@ def anomaly_detection_numeric_process(file_path: str, fields: List[str], output_
 
     # Save predictions merged with original data
     out_df = num_df.copy()
+    # include selected index/identifier column if provided
+    if index_column and index_column in df.columns:
+        # assign then move as first column
+        out_df[index_column] = df[index_column].values
+        ordered_cols = [index_column] + [c for c in out_df.columns if c != index_column]
+        out_df = out_df[ordered_cols]
     out_df['is_anomaly'] = r['labels']
     out_df['anomaly_score'] = r['scores']
     out_file = op.join(output_folder, 'anomalies.csv')

@@ -178,6 +178,7 @@ def run_job():
     label = request.form.get('label') or request.form.get('target')
     selection_policy = request.form.get('selection_policy')
     anomaly_mode = request.form.get('anomaly_mode') or 'all'
+    index_column = request.form.get('index_column') or ''
 
     job_upload_dir = os.path.join(UPLOAD_FOLDER, str(job_id))
     if not os.path.exists(job_upload_dir):
@@ -217,7 +218,13 @@ def run_job():
         elif use_case == 'anomaly_numeric':
             from anomaly_detection_numeric import anomaly_detection_numeric_process
             summary, customer_files, num_models = normalize_process_return(
-                anomaly_detection_numeric_process(file_path, fields, output_job_dir, mode=anomaly_mode)
+                anomaly_detection_numeric_process(
+                    file_path,
+                    fields,
+                    output_job_dir,
+                    mode=anomaly_mode,
+                    index_column=(index_column or None),
+                )
             )
         else:
             flash('Unsupported use case')
@@ -280,6 +287,7 @@ def run_job():
         selected_label=label,
     selection_policy=selection_policy,
     anomaly_mode=anomaly_mode,
+    index_column=index_column,
         show_processing_log=False  # hide processing log section
         # processing_logger not passed
     )
