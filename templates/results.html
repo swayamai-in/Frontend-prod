@@ -149,6 +149,32 @@
       <p class="mb-0">Files the script expects next to your input file: <code>ssmp.conf</code>, the best model <code>*.pkl</code>, <code>encoding.pkl</code>, <code>imputer.pkl</code>, <code>scaler.pkl</code>, and, for NLP/Mixed, the embedding artifact (e.g., <code>tfidf_vectorizer_ngram1.pkl</code> or <code>word2vec_model.pkl</code>).</p>
     </div>
   </section>
+  {% elif use_case == 'anomaly_numeric' %}
+  <section id="guidance" class="mb-4">
+    <h3 class="h6">How to use the anomaly detection results</h3>
+    <div class="small text-muted">
+  <p class="mb-1">The pipeline evaluates multiple detectors (Isolation Forest, KNN, LOF, COPOD, ROD, One‑Class SVM) and selects the best by <em>Silhouette</em> score (tie‑breaker: Calinski–Harabasz).</p>
+  {% if anomaly_mode %}
+  <p class="mb-2"><strong>Detection mode:</strong> {{ 'All numeric columns together (multivariate)' if anomaly_mode == 'all' else 'Per-column (univariate)' }}</p>
+  {% endif %}
+      <ul>
+        <li><strong>anomalies.csv</strong> (multivariate mode): original numeric columns plus <code>is_anomaly</code> and <code>anomaly_score</code>.</li>
+        <li><strong>anomalies_per_column.csv</strong> (per‑column mode): per‑feature flags like <code>&lt;col&gt;_is_anomaly</code> and <code>&lt;col&gt;_score</code>.</li>
+        <li><strong>anomaly_results.xlsx</strong> or <strong>anomaly_per_column_results.xlsx</strong>: metrics and model summary.</li>
+      </ul>
+      <p class="mb-1">Next steps:</p>
+      <ul>
+        <li>Inspect high <em>anomaly_score</em> rows and consider domain validation.</li>
+        <li>If too many/few anomalies, consider adjusting selected fields or running per‑column mode.</li>
+      </ul>
+      <p class="mb-1">Deployment (run locally after downloading artifacts to the same folder; multivariate mode only):</p>
+      <div class="position-relative">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-anom" class="language-powershell">python deployment_script_anomaly_numeric.py --input data.csv --output anomalies.csv</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-anom')">Copy</button>
+      </div>
+      <p class="mb-0">Files expected next to your input (multivariate mode): <code>imputer.pkl</code>, <code>scaler.pkl</code>, <code>anomaly_model.pkl</code>, and <code>deployment_script_anomaly_numeric.py</code>. Per‑column mode does not produce a single saved model.</p>
+    </div>
+  </section>
   {% endif %}
   {% if use_case == 'clustering' %}
   <section id="guidance-cluster" class="mb-4">

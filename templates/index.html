@@ -42,6 +42,8 @@
                   Group similar records without labels (e.g., customer segments, patterns).
                 {% elif val == 'non_nlp_clustering' %}
                   Group similar records without labels (e.g., customer segments, patterns).
+                {% elif val == 'anomaly_numeric' %}
+                  Detect anomalies/outliers in numeric data using multiple detectors.
                 {% else %}
                   Select the {{ label }} pipeline.
                 {% endif %}

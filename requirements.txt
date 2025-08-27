@@ -8,6 +8,9 @@ openpyxl
 joblib
 nltk
 
+# Anomaly detection
+pyod
+
 # Optional (auto-skipped if missing)
 # gensim
 # transformers

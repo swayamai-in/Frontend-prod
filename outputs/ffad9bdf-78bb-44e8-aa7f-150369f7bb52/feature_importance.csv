@@ -1,7 +1,0 @@
-feature,importance
-Failed_Transaction_Count_7d,0.0008375085506169707
-Transaction_Amount,0.0004826301690107442
-Transaction_Amount*Avg_Transaction_Amount_7d,0.00047524820235827326
-Transaction_Amount*Failed_Transaction_Count_7d,5.904776418165896e-05
-Card_Type,1.390322659255486e-05
-Device_Type,8.152579187743621e-06

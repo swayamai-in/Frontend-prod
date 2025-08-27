@@ -58,6 +58,20 @@
       </div>
     {% endif %}
 
+    {% if use_case == 'anomaly_numeric' %}
+      <div class="col-12 col-md-6">
+        <label for="anomaly_mode" class="form-label">Detection mode</label>
+        <select name="anomaly_mode" id="anomaly_mode" class="form-select">
+          <option value="all" selected>Use all selected numeric columns together (multivariate)</option>
+          <option value="per_column">Detect per numeric column (univariate)</option>
+        </select>
+        <div class="form-text">Choose whether to treat all numeric columns jointly or run detection per column.</div>
+      </div>
+      <div class="col-12">
+        <div class="alert alert-info small">Output will include anomalies CSV and an Excel summary. In multivariate mode, artifacts (imputer, scaler, model) are saved for deployment.</div>
+      </div>
+    {% endif %}
+
     <div class="col-12 d-flex gap-2 justify-content-end">
       <a href="{{ url_for('index') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i> Back</a>
       <button type="submit" id="run-button" class="btn btn-primary"><i class="bi bi-play-fill me-1"></i> Run</button>

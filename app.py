@@ -88,6 +88,7 @@ def index():
         ('classification', 'Classification ( Textual Data)'),
         ('clustering', 'Clustering (Textual Data)'),
         ('non_nlp_clustering', 'Clustering (Numerical/Categorical Data)'),
+    ('anomaly_numeric', 'Anomaly Detection (Numerical Data)'),
         ('regression', 'Regression')
     ]
     return render_template('index.html', use_cases=use_cases)
@@ -159,6 +160,7 @@ def upload():
         'classification': 'Classification ( Textual Data)',
         'clustering': 'Clustering (Textual Data)',
         'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
+    'anomaly_numeric': 'Anomaly Detection (Numerical Data)',
         'regression': 'Regression',
     }
     key = use_case or ''
@@ -175,6 +177,7 @@ def run_job():
     fields = request.form.getlist('fields')
     label = request.form.get('label') or request.form.get('target')
     selection_policy = request.form.get('selection_policy')
+    anomaly_mode = request.form.get('anomaly_mode') or 'all'
 
     job_upload_dir = os.path.join(UPLOAD_FOLDER, str(job_id))
     if not os.path.exists(job_upload_dir):
@@ -210,6 +213,11 @@ def run_job():
             # Pass optional selection_policy through to processing
             summary, customer_files, num_models = normalize_process_return(
                 regression_process(file_path, fields, label, output_job_dir, selection_policy=selection_policy)
+            )
+        elif use_case == 'anomaly_numeric':
+            from anomaly_detection_numeric import anomaly_detection_numeric_process
+            summary, customer_files, num_models = normalize_process_return(
+                anomaly_detection_numeric_process(file_path, fields, output_job_dir, mode=anomaly_mode)
             )
         else:
             flash('Unsupported use case')
@@ -254,6 +262,7 @@ def run_job():
         'classification': 'Classification ( Textual Data)',
         'clustering': 'Clustering (Textual Data)',
         'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
+    'anomaly_numeric': 'Anomaly Detection (Numerical Data)',
         'regression': 'Regression',
     }
     key = use_case or ''
@@ -270,6 +279,7 @@ def run_job():
         selected_fields=fields,
         selected_label=label,
     selection_policy=selection_policy,
+    anomaly_mode=anomaly_mode,
         show_processing_log=False  # hide processing log section
         # processing_logger not passed
     )
