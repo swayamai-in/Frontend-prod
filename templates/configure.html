@@ -42,6 +42,16 @@
           {% endfor %}
         </select>
       </div>
+    {% elif use_case == 'non_nlp_classification' %}
+      <div class="col-12 col-md-6">
+        <label for="label" class="form-label">Target/Label column</label>
+        <select name="label" id="label" class="form-select">
+          {% for c in columns %}
+            <option value="{{ c }}">{{ c }}</option>
+          {% endfor %}
+        </select>
+        <div class="form-text">Choose the column to predict. Features will be the selected fields above.</div>
+      </div>
     {% elif use_case == 'regression' %}
       <div class="col-12 col-md-6">
         <label for="label" class="form-label">Target column</label>

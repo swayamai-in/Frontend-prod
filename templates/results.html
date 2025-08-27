@@ -116,6 +116,28 @@
       <p class="mb-0">Files expected next to your input: <code>ssmp.conf</code>, best model <code>*.pkl</code>, <code>label_encoder.pkl</code>, and embedding artifact(s) like <code>tfidf_vectorizer_ngram1.pkl</code> plus <code>tfidf_svd_*.pkl</code> (if used) or <code>word2vec_model.pkl</code>.</p>
     </div>
   </section>
+  {% elif use_case == 'non_nlp_classification' %}
+  <section id="guidance" class="mb-4">
+    <h3 class="h6">How to use the classification results (numeric/categorical)</h3>
+    <div class="small text-muted">
+      <p class="mb-1">Generated files:</p>
+      <ul>
+        <li><strong>classification_results.xlsx</strong>: per-model metrics, confusion matrix, and a textual report for the best model.</li>
+        <li><strong>classification_model.pkl</strong>: the best model pipeline including preprocessing (imputation, scaling, one-hot encoding).</li>
+        <li><strong>sample_prediction_classification.csv</strong>: first 10 predictions with class probabilities.</li>
+        <li><strong>deployment_script_non_nlp_classification.py</strong>: CLI to apply the model to new data.</li>
+      </ul>
+      {% if selected_fields %}
+      <p class="mb-1">For deployment, ensure your input includes these feature columns: <code>{{ selected_fields | join(', ') }}</code>.</p>
+      {% endif %}
+      <p class="mb-1">Deployment (run locally from the output folder):</p>
+      <div class="position-relative">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-non-nlp-cls" class="language-powershell">python deployment_script_non_nlp_classification.py --input data.csv --output preds.csv</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-non-nlp-cls')">Copy</button>
+      </div>
+      <p class="mb-0">Files expected next to your input: <code>classification_model.pkl</code> and <code>deployment_script_non_nlp_classification.py</code>. The saved pipeline already includes preprocessing.</p>
+    </div>
+  </section>
   {% elif use_case == 'regression' %}
   <section id="guidance" class="mb-4">
     <h3 class="h6">How to use the regression results</h3>

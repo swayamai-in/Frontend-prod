@@ -40,6 +40,8 @@
           <td class="text-muted small">
             {% if val == 'classification' %}
               Predict categories (e.g., churn yes/no, fraud vs. not fraud, spam vs. ham).
+                {% elif val == 'non_nlp_classification' %}
+                  Classify using numerical/categorical features; output label/nominal number with model files & deployment script.
             {% elif val == 'regression' %}
               Predict continuous values (e.g., price, demand, score, time).
             {% elif val == 'clustering' %}

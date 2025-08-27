@@ -86,6 +86,7 @@ def normalize_process_return(ret):
 def index():
     use_cases = [
         ('classification', 'Classification ( Textual Data)'),
+    ('non_nlp_classification', 'Classification (Numerical/Categorical Data)'),
         ('clustering', 'Clustering (Textual Data)'),
     ('sentiment', 'Sentiment Analysis (Text)'),
         ('non_nlp_clustering', 'Clustering (Numerical/Categorical Data)'),
@@ -159,6 +160,7 @@ def upload():
     # Friendly labels for use cases shown in the UI
     use_case_labels = {
         'classification': 'Classification ( Textual Data)',
+    'non_nlp_classification': 'Classification (Numerical/Categorical Data)',
         'clustering': 'Clustering (Textual Data)',
     'sentiment': 'Sentiment Analysis (Text)',
         'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
@@ -177,7 +179,7 @@ def run_job():
     use_case = request.form.get('use_case')
     filename = request.form.get('filename')
     fields = request.form.getlist('fields')
-    label = request.form.get('label') or request.form.get('target')
+    label = request.form.get('label') or request.form.get('target') or ''
     selection_policy = request.form.get('selection_policy')
     anomaly_mode = request.form.get('anomaly_mode') or 'all'
     index_column = request.form.get('index_column') or ''
@@ -212,6 +214,11 @@ def run_job():
             from non_nlp_clustering import non_nlp_clustering_process
             summary, customer_files, num_models = normalize_process_return(
                 non_nlp_clustering_process(file_path, fields, output_job_dir)
+            )
+        elif use_case == 'non_nlp_classification':
+            from non_nlp_classification import non_nlp_classification_process
+            summary, customer_files, num_models = normalize_process_return(
+                non_nlp_classification_process(file_path, fields, label, output_job_dir)
             )
         elif use_case == 'sentiment':
             from sentiment_analysis import sentiment_analysis_process
@@ -278,6 +285,7 @@ def run_job():
     # Friendly labels for use cases
     use_case_labels = {
         'classification': 'Classification ( Textual Data)',
+    'non_nlp_classification': 'Classification (Numerical/Categorical Data)',
         'clustering': 'Clustering (Textual Data)',
     'sentiment': 'Sentiment Analysis (Text)',
         'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
