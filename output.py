@@ -54,29 +54,44 @@ class ClusterOutput(BaseExcelMixin):
     def __init__(self):
         pass
 
-    def generate_clustering_output(self, data: pd.DataFrame, results: pd.DataFrame, output_result_file: str, fields: list):
-        # Write results and the per-row cluster assignments for top 3 models
+    def generate_clustering_output(self, data: pd.DataFrame, results: pd.DataFrame, output_result_file: str, fields: list, top_models: Optional[pd.DataFrame] = None):
+        """
+        Persist clustering outputs into an Excel workbook:
+        - 'clusters': table of all evaluated models and their metrics (results)
+        - 'top2-Cluster': original/input columns plus per-row cluster labels for the top models
+
+        If top_models is provided, it's used to choose which model columns to include in 'top2-Cluster'.
+        Otherwise, falls back to using 'results'.
+        """
         with pd.ExcelWriter(output_result_file, engine='openpyxl') as writer:
-            # 1) summary of models (existing behavior)
+            # 1) All models and metrics
             try:
                 results.to_excel(writer, sheet_name='clusters', index=False)
             except Exception:
-                # fall back to best-effort
                 pd.DataFrame(results).to_excel(writer, sheet_name='clusters', index=False)
 
-            # 2) top-3 per-row clusters (new)
+            # 2) Per-row cluster labels for top models only
             try:
-                if results is not None and hasattr(results, 'empty') and not results.empty and 'Model Name' in results.columns:
-                    model_names = [str(m) for m in results['Model Name'].tolist()]
+                # Fallback: if top_models empty or None, take top 3 from results
+                src = top_models
+                if src is None or (hasattr(src, 'empty') and src.empty) or ('Model Name' not in getattr(src, 'columns', [])):
+                    try:
+                        src = results.head(3)
+                    except Exception:
+                        src = results
+
+                model_cols: list = []
+                if src is not None and hasattr(src, 'empty') and not src.empty and 'Model Name' in src.columns:
+                    model_names = [str(m) for m in src['Model Name'].tolist()]
                     # Keep only cluster columns that actually exist in data
                     model_cols = [m for m in model_names if m in data.columns]
 
-                    if model_cols:
-                        base_cols = [c for c in list(fields) + (['Cleaned_data'] if 'Cleaned_data' in data.columns else []) if c in data.columns]
-                        top3_df = data[base_cols + model_cols].copy()
-                        top3_df.to_excel(writer, sheet_name=_sanitize_sheet_name('top3_clusters'), index=False)
+                # Include all original columns present in data; append top model cluster cols if present
+                base_cols = [c for c in data.columns if c not in model_cols]
+                top_df = data[base_cols + model_cols].copy()
+                top_df.to_excel(writer, sheet_name=_sanitize_sheet_name('Top 3 clusters'), index=False)
             except Exception as e:
-                logging.error(f"Failed to write top3_clusters sheet: {e}")
+                logging.error(f"Failed to write Top 3 clusters sheet: {e}")
 
     def get_summary(self, Results: pd.DataFrame) -> pd.DataFrame:
         return Results.describe()

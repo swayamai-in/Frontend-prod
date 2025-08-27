@@ -354,8 +354,16 @@ def clustering_process(file, fields, output_folder):
     output_result_file = os.path.join(output_folder, "clustering_Results.xlsx")
     
     try:
-        # Pass the top models dataframe (UI-friendly) to excel output
-        output.generate_clustering_output(Data, display_summary, output_result_file, fields)
+        # Build an output DataFrame with all original columns + only the cluster columns
+        cluster_cols = [c for c in Data.columns if c not in (set(Data.columns) - set(Results['Model Name']))] if 'Model Name' in Results.columns else []
+        # More robust: pick columns that match any model name
+        if 'Model Name' in Results.columns:
+            model_names = set(str(x) for x in Results['Model Name'].tolist())
+            cluster_cols = [c for c in Data.columns if c in model_names]
+        output_df = Data.copy()
+        # ensure we keep all original columns in output_df; they are already present in Data
+        # Write all models in 'clusters' and only top-3 models in 'top2-Cluster'
+        output.generate_clustering_output(output_df, Results, output_result_file, fields, top_models=display_summary)
     except Exception as e:
         logging.error(f"Failed to write clustering results Excel: {e}")
 

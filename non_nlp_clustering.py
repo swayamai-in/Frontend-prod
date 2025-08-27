@@ -30,9 +30,12 @@ def non_nlp_clustering_process(file, fields, output_folder):
     else:
         df = pd.read_excel(file)
 
-    # Select required fields and drop rows missing those fields
-    data = df[list(fields)].copy()
-    data = data.dropna(subset=list(fields)).reset_index(drop=True)
+    # Select required fields and drop rows missing those fields, but preserve all original columns
+    data_fields = df[list(fields)].copy()
+    mask = ~data_fields[list(fields)].isna().any(axis=1)
+    # Filter original df to the same rows to keep all original columns aligned
+    original_rows = df.loc[mask].reset_index(drop=True)
+    data = data_fields.loc[mask].reset_index(drop=True)
 
     preprocess = FeaturePreprocess()
     # preprocess_features returns (data, textual_cols, datetime_cols, string_to_num_cols, categorical_cols_encoded, numerical_cols_scaled)
@@ -98,9 +101,62 @@ def non_nlp_clustering_process(file, fields, output_folder):
     if 'skew_flag' in Results.columns:
         Results = Results.drop(columns=['skew_flag'])
 
+    # Compute a top-3 summary using the same scoring logic as NLP clustering
+    def robust_minmax(series: pd.Series, lower_q=0.05, upper_q=0.95):
+        s = series.copy()
+        lo = s.quantile(lower_q)
+        hi = s.quantile(upper_q)
+        if pd.isna(lo) or pd.isna(hi) or hi - lo <= 1e-12:
+            return pd.Series([0.5] * len(s), index=s.index)
+        s = s.clip(lo, hi)
+        return (s - lo) / (hi - lo)
+
+    temp_results = Results.dropna(subset=['Silhouette Score', 'Calinski Harabasz Score', 'Davies Bouldin Score']).copy()
+    balances = []
+    to_drop_idx = []
+    for idx, row in temp_results.iterrows():
+        model_name = row['Model Name']
+        max_prop = 1.0
+        try:
+            if model_name in data_clustered.columns:
+                vc = data_clustered[model_name].value_counts(normalize=True)
+                max_prop = float(vc.max()) if not vc.empty else 1.0
+        except Exception:
+            max_prop = 1.0
+        balance = max(0.0, 1.0 - max_prop)
+        balances.append(balance)
+        n_clusters = int(row.get('Number of Clusters', 0) or 0)
+        if max_prop >= 0.9 or n_clusters < 2:
+            to_drop_idx.append(idx)
+    temp_results['Cluster Balance'] = balances
+    if len(to_drop_idx) < len(temp_results):
+        temp_results = temp_results.drop(index=to_drop_idx)
+
+    display_summary = pd.DataFrame()
+    if not temp_results.empty:
+        dav = temp_results['Davies Bouldin Score']
+        dav_inv = pd.Series(0.5, index=temp_results.index)
+        try:
+            if dav.max() > 0:
+                dav_inv = 1 - (dav / dav.max())
+        except Exception:
+            pass
+        temp_results['DB Inverted'] = dav_inv
+        sil_n = robust_minmax(temp_results['Silhouette Score'])
+        cal_n = robust_minmax(temp_results['Calinski Harabasz Score'])
+        dbi_n = robust_minmax(temp_results['DB Inverted'])
+        bal_n = robust_minmax(temp_results['Cluster Balance'])
+        w_sil, w_cal, w_dbi, w_bal = 0.45, 0.25, 0.15, 0.15
+        temp_results['Combined Score'] = (w_sil * sil_n + w_cal * cal_n + w_dbi * dbi_n + w_bal * bal_n)
+        display_summary = temp_results.sort_values('Combined Score', ascending=False).head(3)
+
+    # Merge cluster columns onto the original rows so Excel shows all original columns
+    model_cols = [c for c in data_clustered.columns if c not in data_processed.columns]
+    output_df = pd.concat([original_rows.reset_index(drop=True), data_clustered[model_cols].reset_index(drop=True)], axis=1)
+
     output = ClusterOutput()
 
-    output_preprocess_file = "clustering_preprocess.xlsx"
+    output_preprocess_file = "clustering_Results.xlsx"
     output_file = "modelling_output.xlsx"
     output_preprocess_file_path = os.path.join(output_folder, output_preprocess_file)
     output_file_path = os.path.join(output_folder, output_file)
@@ -108,22 +164,16 @@ def non_nlp_clustering_process(file, fields, output_folder):
     # Build features list as numeric column names actually used
     features = list(numeric_cols)
 
-    # Generate clustering output (ClusterOutput expects (data, results, output_result_file, fields)).
-    # The generate_clustering_output method writes the Excel file but returns None, so return Results for the UI.
-    output.generate_clustering_output(data_clustered, Results, output_preprocess_file_path, list(fields))
-    try:
-        summary = Results.copy()
-    except Exception:
-        try:
-            summary = output.get_summary(Results)
-        except Exception:
-            summary = Results
+    # Generate clustering output: 'clusters' has all models; 'top2-Cluster' has only top-3 models
+    output.generate_clustering_output(output_df, Results, output_preprocess_file_path, list(fields), top_models=display_summary if not display_summary.empty else Results.head(3))
+    # UI summary: show only top-3
+    summary = display_summary if not display_summary.empty else Results.head(3)
 
     # Get best model name and compute feature importance (use Results if summary is not a DF)
     best_model_name = None
     try:
-        if hasattr(summary, 'empty') and not summary.empty and 'Model Name' in summary.columns:
-            best_model_name = summary.iloc[0].get('Model Name')
+        if hasattr(display_summary, 'empty') and not display_summary.empty and 'Model Name' in display_summary.columns:
+            best_model_name = display_summary.iloc[0].get('Model Name')
     except Exception:
         pass
 
