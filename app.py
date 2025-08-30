@@ -93,20 +93,98 @@ def normalize_process_return(ret):
     return summary, customer_files, num_models
 
 
-@app.route('/')
-def index():
+@app.route('/swayam-ml')
+def swayam_ml():
+    """Existing ML workflow page (moved from '/' to '/swayam-ml')."""
     use_cases = [
         ('classification', 'Classification ( Textual Data)'),
-    ('non_nlp_classification', 'Classification (Numerical/Categorical Data)'),
+        ('non_nlp_classification', 'Classification (Numerical/Categorical Data)'),
         ('clustering', 'Clustering (Textual Data)'),
-    ('sentiment', 'Sentiment Analysis (Text)'),
+        ('sentiment', 'Sentiment Analysis (Text)'),
         ('non_nlp_clustering', 'Clustering (Numerical/Categorical Data)'),
-    ('anomaly_numeric', 'Anomaly Detection (Numerical Data)'),
-    ('regression', 'Regression'),
-    ('text_similarity', 'Text Similarity'),
-    ('affinity', 'Affinity Analysis')
+        ('anomaly_numeric', 'Anomaly Detection (Numerical Data)'),
+        ('regression', 'Regression'),
+        ('text_similarity', 'Text Similarity'),
+        ('affinity', 'Affinity Analysis')
     ]
     return render_template('index.html', use_cases=use_cases)
+
+
+@app.route('/')
+def index():
+    """New SwayamAI landing page linking to product areas."""
+    sections = [
+    { 'slug': 'swayam-ml', 'title': 'SwayamML', 'desc': 'Model Studio for text and tabular data. Upload, configure, and get models and reports.' },
+    { 'slug': 'swayam-courses', 'title': 'SwayamCourses', 'desc': 'Curated courses and learning paths for AI/ML and data.' },
+    { 'slug': 'swayam-datasets', 'title': 'SwayamDatasets', 'desc': 'Sample and community datasets to experiment and learn.' },
+        { 'slug': 'swayam-images', 'title': 'SwayamImages', 'desc': 'Computer vision playground for classification, detection, and simple editing.' },
+        { 'slug': 'swayam-rag', 'title': 'SwayamRAG', 'desc': 'Retrieval-Augmented Generation: ingest docs, query, and evaluate answers.' },
+        { 'slug': 'swayam-agents', 'title': 'SwayamAgents', 'desc': 'Composable multi-tool agents for workflows and automation.' },
+        { 'slug': 'swayam-chat', 'title': 'SwayamChat', 'desc': 'Chat with your data or models with conversation history and exports.' },
+        { 'slug': 'swayam-api', 'title': 'SwayamAPI', 'desc': 'REST APIs to integrate Swayam services into your apps.' },
+        { 'slug': 'swayam-ed-game', 'title': 'SwayamEdGame', 'desc': 'Learning hub: interactive ML/AI mini-games and lessons.' },
+        { 'slug': 'swayam-quiz-puzzles', 'title': 'SwayamQuiz & Puzzles', 'desc': 'Sharpen skills with quizzes and logic puzzles.' },
+        { 'slug': 'swayam-building-blocks', 'title': 'SwayamBuildingBlocks', 'desc': 'Re-usable components: embeddings, vector stores, prompts, pipelines.' },
+        { 'slug': 'swayam-dashboard', 'title': 'SwayamDashboard', 'desc': 'Unified dashboards for runs, datasets, and models.' },
+    ]
+    return render_template('home.html', sections=sections)
+
+
+# Stub routes for upcoming sections (render generic section page)
+@app.route('/swayam-images')
+def swayam_images():
+    return render_template('section.html', title='SwayamImages', desc='Computer vision tools coming soon.', slug='swayam-images')
+
+
+@app.route('/swayam-rag')
+def swayam_rag():
+    return render_template('section.html', title='SwayamRAG', desc='RAG pipelines and evaluations coming soon.', slug='swayam-rag')
+
+
+@app.route('/swayam-agents')
+def swayam_agents():
+    return render_template('section.html', title='SwayamAgents', desc='Agentic workflows coming soon.', slug='swayam-agents')
+
+
+@app.route('/swayam-chat')
+def swayam_chat():
+    return render_template('section.html', title='SwayamChat', desc='Chat interface coming soon.', slug='swayam-chat')
+
+
+@app.route('/swayam-api')
+def swayam_api():
+    return render_template('section.html', title='SwayamAPI', desc='Service APIs and docs coming soon.', slug='swayam-api')
+
+
+@app.route('/swayam-ed-game')
+def swayam_ed_game():
+    return render_template('section.html', title='SwayamEdGame', desc='Educational games coming soon.', slug='swayam-ed-game')
+
+
+@app.route('/swayam-quiz-puzzles')
+def swayam_quiz_puzzles():
+    return render_template('section.html', title='SwayamQuiz & Puzzles', desc='Quizzes and puzzles coming soon.', slug='swayam-quiz-puzzles')
+
+
+@app.route('/swayam-building-blocks')
+def swayam_building_blocks():
+    return render_template('section.html', title='SwayamBuildingBlocks', desc='Reusable components coming soon.', slug='swayam-building-blocks')
+
+
+@app.route('/swayam-dashboard')
+def swayam_dashboard():
+    return render_template('section.html', title='SwayamDashboard', desc='Dashboards coming soon.', slug='swayam-dashboard')
+
+
+# New: Courses and Datasets placeholder routes
+@app.route('/swayam-courses')
+def swayam_courses():
+    return render_template('section.html', title='SwayamCourses', desc='Curated courses and learning paths coming soon.', slug='swayam-courses')
+
+
+@app.route('/swayam-datasets')
+def swayam_datasets():
+    return render_template('section.html', title='SwayamDatasets', desc='Sample and community datasets coming soon.', slug='swayam-datasets')
 
 
 @app.route('/upload', methods=['POST'])
