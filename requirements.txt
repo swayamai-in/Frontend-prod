@@ -9,6 +9,7 @@ xlrd
 joblib
 nltk
 portalocker
+python-dotenv
 
 # Anomaly detection
 pyod
@@ -25,3 +26,6 @@ sentencepiece
 xgboost
 sentence-transformers
 mlxtend
+
+# Production WSGI server (cross-platform; good on Windows too)
+waitress

@@ -4,6 +4,15 @@ import uuid
 import traceback
 import pandas as pd
 from flask import Flask, render_template, request, redirect, url_for, send_from_directory, flash
+"""
+Optional .env support: if python-dotenv is present, load variables from a local .env file
+so users can configure the app without setting OS-level environment variables.
+"""
+try:
+    from dotenv import load_dotenv  # type: ignore
+    load_dotenv()
+except Exception:
+    pass
 
 # Processing modules are imported lazily inside the request handler to avoid
 # import-time failures for optional heavy ML/NLP packages. See run_job().
@@ -21,7 +30,8 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 
 app = Flask(__name__)
-app.secret_key = 'dev-ui-secret'
+# Allow overriding via environment. Defaults keep dev experience simple.
+app.secret_key = os.getenv('FLASK_SECRET_KEY', 'dev-ui-secret')
 app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_SIZE
 
 
@@ -529,4 +539,11 @@ def download(job_id, filename):
 
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    # Read debug/port from env with safe defaults
+    _dbg = os.getenv('FLASK_DEBUG', 'true').lower() in ('1', 'true', 'yes', 'on')
+    _port_str = os.getenv('FLASK_PORT', '5000')
+    try:
+        _port = int(_port_str)
+    except Exception:
+        _port = 5000
+    app.run(debug=_dbg, port=_port)

@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pdb
+*.egg*
+*.manifest
+*.spec
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# IDE/editor
+.vscode/
+.idea/
+*.code-workspace
+
+# Test/cache
+.pytest_cache/
+.coverage*
+htmlcov/
+
+# Local data
+uploads/
+outputs/
+
+# Env files
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db
