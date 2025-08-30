@@ -179,12 +179,12 @@ def swayam_dashboard():
 # New: Courses and Datasets placeholder routes
 @app.route('/swayam-courses')
 def swayam_courses():
-    return render_template('section.html', title='SwayamCourses', desc='Curated courses and learning paths coming soon.', slug='swayam-courses')
+    return render_template('swayam_ai/courses/index.html')
 
 
 @app.route('/swayam-datasets')
 def swayam_datasets():
-    return render_template('section.html', title='SwayamDatasets', desc='Sample and community datasets coming soon.', slug='swayam-datasets')
+    return render_template('swayam_ai/datasets/index.html')
 
 
 @app.route('/upload', methods=['POST'])
