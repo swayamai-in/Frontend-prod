@@ -57,6 +57,12 @@
               <circle class="f" cx="15" cy="11" r="1.2"/>
               <path class="g" d="M8.5 14c1 .9 2.2 1.4 3.5 1.4s2.5-.5 3.5-1.4"/>
             </svg>
+              {% elif val == 'text_similarity' %}
+            <!-- 3D-ish link icon -->
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path class="g" d="M10 14a5 5 0 0 1 0-7l1.5-1.5a5 5 0 0 1 7 7L17 14"/>
+              <path class="g" d="M14 10a5 5 0 0 1 0 7L12.5 19a5 5 0 1 1-7-7L7 10"/>
+            </svg>
             {% else %}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path class="g" d="M4 6h16M4 12h16M4 18h16"/></svg>
             {% endif %}
@@ -76,6 +82,8 @@
                 Detect anomalies/outliers in numeric data using multiple detectors.
               {% elif val == 'sentiment' %}
                 Analyze text sentiment with fast/accurate/financial/multilingual models.
+              {% elif val == 'text_similarity' %}
+                Compare one input text against a selected text column using cosine similarity.
               {% else %}
                 Select the {{ label }} pipeline.
               {% endif %}

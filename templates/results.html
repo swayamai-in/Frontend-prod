@@ -31,7 +31,7 @@
     </section>
   {% endif %}
 
-  {% if selected_fields or selected_label %}
+  {% if selected_fields or selected_label or use_case == 'text_similarity' %}
     <section id="io_vars" class="mb-4">
       <h3 class="h6">Inputs and Target</h3>
       <div class="table-responsive">
@@ -48,6 +48,18 @@
                 <th scope="row">Target</th>
                 <td>{{ selected_label }}</td>
               </tr>
+            {% endif %}
+            {% if use_case == 'text_similarity' %}
+              <tr>
+                <th scope="row">Text column</th>
+                <td>{{ text_column }}</td>
+              </tr>
+              {% if input_text %}
+              <tr>
+                <th scope="row">Input text</th>
+                <td class="small">{{ input_text }}</td>
+              </tr>
+              {% endif %}
             {% endif %}
             {% if use_case == 'non_nlp_classification' and best_model_name %}
               <tr>
@@ -189,6 +201,19 @@
   <p class="mb-1">The pipeline evaluates multiple detectors (Isolation Forest, KNN, LOF, COPOD, ROD, One‑Class SVM) and selects the best by <em>Silhouette</em> score (tie‑breaker: Calinski–Harabasz).</p>
   {% if anomaly_mode %}
   <p class="mb-2"><strong>Detection mode:</strong> {{ 'All numeric columns together (multivariate)' if anomaly_mode == 'all' else 'Per-column (univariate)' }}</p>
+  {% endif %}
+  {% if use_case == 'text_similarity' %}
+  <section id="guidance-text-sim" class="mb-4">
+    <h3 class="h6">How to use the text similarity results</h3>
+    <div class="small text-muted">
+  <p class="mb-1">If you provided an input text, <code>text_similarity.csv</code> contains the optional index column (or generated <code>row_id</code>), the dataset text, your input text, and a cosine similarity score in [-1, 1].</p>
+  <p class="mb-1">If you left input text empty, <code>text_similarity_pairs.csv</code> lists pairwise similarities among rows for the selected column. Large datasets may be capped for performance.</p>
+      <ul>
+        <li>Higher values indicate more similar meaning; near 0 suggests unrelated content.</li>
+        <li>Use a domain-appropriate threshold (e.g., ≥ 0.7) to flag similar pairs.</li>
+      </ul>
+    </div>
+  </section>
   {% endif %}
       <ul>
         <li><strong>anomalies.csv</strong> (multivariate mode): original numeric columns plus <code>is_anomaly</code> and <code>anomaly_score</code>.</li>

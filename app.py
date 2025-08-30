@@ -1,4 +1,5 @@
 import os
+import html
 import uuid
 import traceback
 import pandas as pd
@@ -91,7 +92,8 @@ def index():
     ('sentiment', 'Sentiment Analysis (Text)'),
         ('non_nlp_clustering', 'Clustering (Numerical/Categorical Data)'),
     ('anomaly_numeric', 'Anomaly Detection (Numerical Data)'),
-        ('regression', 'Regression')
+    ('regression', 'Regression'),
+    ('text_similarity', 'Text Similarity')
     ]
     return render_template('index.html', use_cases=use_cases)
 
@@ -165,7 +167,8 @@ def upload():
     'sentiment': 'Sentiment Analysis (Text)',
         'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
     'anomaly_numeric': 'Anomaly Detection (Numerical Data)',
-        'regression': 'Regression',
+    'regression': 'Regression',
+    'text_similarity': 'Text Similarity',
     }
     key = use_case or ''
     use_case_label = use_case_labels.get(key, key or 'Unknown')
@@ -185,6 +188,8 @@ def run_job():
     index_column = request.form.get('index_column') or ''
     sentiment_profile = request.form.get('sentiment_profile') or 'fast_general'
     neutral_band = bool(request.form.get('neutral_band'))
+    text_column = request.form.get('text_column') or ''
+    input_text = request.form.get('input_text') or ''
 
     job_upload_dir = os.path.join(UPLOAD_FOLDER, str(job_id))
     if not os.path.exists(job_upload_dir):
@@ -242,6 +247,20 @@ def run_job():
                     output_job_dir,
                     mode=anomaly_mode,
                     index_column=(index_column or None),
+                )
+            )
+        elif use_case == 'text_similarity':
+            from text_similarity import text_similarity_process
+            # If text_column is still empty, try to infer from selected fields (first selected)
+            if not text_column and fields:
+                text_column = fields[0]
+            summary, customer_files, num_models = normalize_process_return(
+                text_similarity_process(
+                    file_path,
+                    text_column,
+                    input_text,
+                    output_job_dir,
+                    index_col=(index_column or None),
                 )
             )
         else:
@@ -316,6 +335,84 @@ def run_job():
     except Exception:
         summary_html = str(summary) if summary is not None else None
 
+    # For Text Similarity, replace table with a short descriptive summary and Top 5
+    if use_case == 'text_similarity':
+        model_used = 'sentence-transformers/all-MiniLM-L6-v2'
+        is_query_mode = bool(input_text)
+        file_name = 'text_similarity.csv' if is_query_mode else 'text_similarity_pairs.csv'
+        file_hint = f"{file_name} ({'query vs all' if is_query_mode else 'pairwise among rows'})"
+
+        # Build Top 5 list from the saved CSV
+        top5_html = ''
+        try:
+            csv_path = os.path.join(output_job_dir, file_name)
+            if os.path.exists(csv_path):
+                df_top = pd.read_csv(csv_path)
+                if is_query_mode and 'similarity' in df_top.columns:
+                    df_top = df_top.sort_values('similarity', ascending=False).head(5)
+                    # Determine id column name
+                    id_col = None
+                    for c in df_top.columns:
+                        if c not in ('query_text', 'similarity') and c != (request.form.get('text_column') or ''):
+                            # heuristic: prefer given index_column if present
+                            if c == (request.form.get('index_column') or ''):
+                                id_col = c
+                                break
+                    if id_col is None:
+                        # fallbacks
+                        id_col = (request.form.get('index_column') or '')
+                        if id_col not in df_top.columns:
+                            id_col = 'row_id' if 'row_id' in df_top.columns else df_top.columns[0]
+                    text_col = request.form.get('text_column') or ''
+                    items = []
+                    for _, r in df_top.iterrows():
+                        rid = html.escape(str(r.get(id_col, '')))
+                        txt = html.escape(str(r.get(text_col, '')))[:160]
+                        sim = r.get('similarity', None)
+                        sim_str = f"{float(sim):.4f}" if pd.notnull(sim) else ""
+                        items.append(f"<li><code>{rid}</code> · sim={sim_str} · {txt}</li>")
+                    if items:
+                        top5_html = "<div class='mt-2'><div class='fw-semibold small mb-1'>Top 5 most similar</div><ol class='small mb-0'>" + ''.join(items) + "</ol></div>"
+                elif not is_query_mode and 'similarity' in df_top.columns:
+                    df_top = df_top.sort_values('similarity', ascending=False).head(5)
+                    text_col = request.form.get('text_column') or ''
+                    # Determine id base
+                    id_base = request.form.get('index_column') or 'row_id'
+                    id1 = f"{id_base}_1"
+                    id2 = f"{id_base}_2"
+                    if id1 not in df_top.columns or id2 not in df_top.columns:
+                        # fallback to row_id_1/2
+                        id1 = 'row_id_1' if 'row_id_1' in df_top.columns else df_top.columns[0]
+                        id2 = 'row_id_2' if 'row_id_2' in df_top.columns else df_top.columns[1] if len(df_top.columns)>1 else df_top.columns[0]
+                    t1 = f"{text_col}_1"
+                    t2 = f"{text_col}_2"
+                    items = []
+                    for _, r in df_top.iterrows():
+                        a = html.escape(str(r.get(id1, '')))
+                        b = html.escape(str(r.get(id2, '')))
+                        ta = html.escape(str(r.get(t1, '')))[:120]
+                        tb = html.escape(str(r.get(t2, '')))[:120]
+                        sim = r.get('similarity', None)
+                        sim_str = f"{float(sim):.4f}" if pd.notnull(sim) else ""
+                        items.append(f"<li><code>{a}</code> ↔ <code>{b}</code> · sim={sim_str}<br/><span class='text-muted'>{ta}</span><br/><span class='text-muted'>{tb}</span></li>")
+                    if items:
+                        top5_html = "<div class='mt-2'><div class='fw-semibold small mb-1'>Top 5 most similar pairs</div><ol class='small mb-0'>" + ''.join(items) + "</ol></div>"
+        except Exception:
+            top5_html = ''
+
+        summary_html = (
+            f"<div class='small'>"
+            f"<p class='mb-1'><strong>Your similarity analysis is ready for review.</strong></p>"
+            f"<p class='mb-1'>We computed cosine similarity (range −1 to 1) using the Sentence‑Transformers model <code>{model_used}</code>.</p>"
+            f"<p class='mb-1'>Download <code>{file_hint}</code> from the Downloads section. To use the scores:</p>"
+            f"<ul class='mb-0'>"
+            f"<li>Sort by <em>similarity</em> descending to find the most similar; ascending for least similar.</li>"
+            f"<li>Optionally apply a threshold (e.g., ≥ 0.7) to flag strong matches.</li>"
+            f"</ul>"
+            f"{top5_html}"
+            f"</div>"
+        )
+
     # Friendly labels for use cases
     use_case_labels = {
         'classification': 'Classification ( Textual Data)',
@@ -324,7 +421,8 @@ def run_job():
     'sentiment': 'Sentiment Analysis (Text)',
         'non_nlp_clustering': 'Clustering (Numerical/Categorical Data)',
     'anomaly_numeric': 'Anomaly Detection (Numerical Data)',
-        'regression': 'Regression',
+    'regression': 'Regression',
+    'text_similarity': 'Text Similarity',
     }
     key = use_case or ''
     use_case_label = use_case_labels.get(key, key or 'Unknown')
@@ -342,6 +440,8 @@ def run_job():
     selection_policy=selection_policy,
     anomaly_mode=anomaly_mode,
     index_column=index_column,
+    text_column=text_column,
+    input_text=input_text,
     best_model_name=best_model_name,
     best_model_params_compact=best_model_params_compact,
         show_processing_log=False  # hide processing log section
