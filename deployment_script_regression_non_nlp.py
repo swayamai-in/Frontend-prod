@@ -5,7 +5,7 @@ Usage (PowerShell):
   python deployment_script_regression_non_nlp.py --input data.csv --output preds.csv
 
 Expects the following files in the same folder:
-  - ssmp.conf (with keys: model_pkl_file_name, encoding_pkl_file_name, imputer_pkl_file_name, scaler_pkl_file_name, features, numerical_cols)
+    - swayamml.conf with keys: model_pkl_file_name, encoding_pkl_file_name, imputer_pkl_file_name, scaler_pkl_file_name, features, numerical_cols
   - <model>.pkl, encoding.pkl, imputer.pkl, scaler.pkl
 
 The script applies the saved frequency encoding for categoricals, imputes+scales only original numeric columns,
@@ -27,7 +27,7 @@ def _as_list(csv_str: str) -> list:
 
 
 def load_config(base_dir: str) -> dict:
-    cfg_path = os.path.join(base_dir, 'ssmp.conf')
+    cfg_path = os.path.join(base_dir, 'swayamml.conf')
     if not os.path.exists(cfg_path):
         raise FileNotFoundError(f"Config not found: {cfg_path}")
     cp = configparser.ConfigParser()
@@ -70,12 +70,14 @@ def impute_and_scale_numeric(df: pd.DataFrame, numerical_cols: list, imputer, sc
     for c in num:
         if c in out.columns and out[c].dtype == object:
             out[c] = pd.to_numeric(out[c], errors='coerce')
-    # Align columns and apply
-    X = out.reindex(columns=num, fill_value=0)
+    # Align columns and apply; keep DataFrame during transforms to preserve feature names
+    X = out.reindex(columns=num)
     if imputer is not None:
-        X = pd.DataFrame(imputer.transform(X.to_numpy()), index=out.index, columns=num)
+        Xt = imputer.transform(X)
+        X = pd.DataFrame(Xt, index=out.index, columns=num)
     if scaler is not None:
-        X = pd.DataFrame(scaler.transform(X.to_numpy()), index=out.index, columns=num)
+        Xt = scaler.transform(X)
+        X = pd.DataFrame(Xt, index=out.index, columns=num)
     out.loc[:, num] = X
     return out
 
@@ -129,10 +131,30 @@ def predict_file(input_path: str, output_path: str, base_dir: Optional[str] = No
 
 def main(argv=None):
     p = argparse.ArgumentParser(description='NON-NLP Regression Deployment Predictor')
-    p.add_argument('--input', required=True, help='Path to input CSV/XLSX')
-    p.add_argument('--output', required=True, help='Path to output predictions CSV/XLSX')
+    # Support both flags and positional args
+    p.add_argument('positional_input', nargs='?', help='Path to input CSV/XLSX')
+    p.add_argument('positional_output', nargs='?', help='Path to output predictions CSV/XLSX')
+    p.add_argument('--input', dest='flag_input', help='Path to input CSV/XLSX')
+    p.add_argument('--output', dest='flag_output', help='Path to output predictions CSV/XLSX')
     args = p.parse_args(argv)
-    predict_file(args.input, args.output)
+
+    # Resolve input path: flag wins
+    input_path = args.flag_input or args.positional_input
+    if not input_path:
+        p.error('An input file is required. Provide --input or a positional input path.')
+
+    # Resolve output path with sensible default based on input extension
+    output_path = args.flag_output or args.positional_output
+    if not output_path:
+        base, ext = os.path.splitext(input_path)
+        if ext.lower() == '.csv':
+            output_path = f"{base}_preds.csv"
+        elif ext.lower() in ('.xlsx', '.xls'):
+            output_path = f"{base}_preds.xlsx"
+        else:
+            output_path = f"{base}_preds.csv"
+
+    predict_file(input_path, output_path)
 
 
 if __name__ == '__main__':

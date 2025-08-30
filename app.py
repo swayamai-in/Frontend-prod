@@ -324,6 +324,16 @@ def run_job():
     summary_html = None
     best_model_name = None
     best_model_params_compact = None
+    # Friendly names for non-NLP classification model codes
+    friendly_model_names = {
+        'logreg': 'Logistic Regression (logreg)',
+        'sgd': 'Stochastic Gradient Descent (sgd)',
+        'rf': 'Random Forest (rf)',
+        'et': 'Extra Trees (et)',
+        'gb': 'Gradient Boosting (gb)',
+        'svc': 'Support Vector Classifier (svc)',
+        'xgboost': 'XGBoost (xgboost)',
+    }
     try:
         if isinstance(summary, pd.DataFrame):
             df_display = summary.copy()
@@ -331,6 +341,12 @@ def run_job():
             for col in ['params', 'Params', 'hyperparameters', 'est_params']:
                 if col in df_display.columns:
                     df_display = df_display.drop(columns=[col])
+            # Replace model codes with friendly names for non-NLP classification
+            try:
+                if use_case == 'non_nlp_classification' and 'model' in df_display.columns:
+                    df_display['model'] = df_display['model'].map(lambda x: friendly_model_names.get(str(x), str(x)))
+            except Exception:
+                pass
             summary_html = df_display.to_html(classes='table table-striped', index=False, escape=False)
 
             # Extract compact best-model info for non_nlp_classification
@@ -339,7 +355,8 @@ def run_job():
                     best_rows = summary[summary['is_best'] == True]
                     if not best_rows.empty:
                         row = best_rows.iloc[0]
-                        best_model_name = str(row.get('model', '')) or None
+                        raw_name = str(row.get('model', ''))
+                        best_model_name = friendly_model_names.get(raw_name, raw_name or None)
                         # parse params JSON if present
                         params_json = row.get('params', None)
                         compact = None
@@ -367,6 +384,24 @@ def run_job():
             summary_html = str(summary)
     except Exception:
         summary_html = str(summary) if summary is not None else None
+
+    # Extract best model name for NLP classification to display next to deploy cmd
+    try:
+        if use_case == 'classification' and best_model_name is None:
+            # Prefer explicit column from summary DataFrame (Classification_Modelling best summary)
+            if isinstance(summary, pd.DataFrame) and not summary.empty and ('Best Model Name' in summary.columns):
+                val = summary['Best Model Name'].iloc[0]
+                if pd.notnull(val):
+                    best_model_name = str(val)
+            # Fallback: infer from returned customer_files (best model *_model.pkl is included)
+            if not best_model_name:
+                for f in (customer_files or []):
+                    fname = os.path.basename(str(f))
+                    if fname.endswith('_model.pkl'):
+                        best_model_name = fname[:-len('_model.pkl')]
+                        break
+    except Exception:
+        pass
 
     # For Text Similarity, replace table with a short descriptive summary and Top 5
     if use_case == 'text_similarity':

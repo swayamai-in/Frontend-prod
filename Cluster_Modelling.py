@@ -379,88 +379,9 @@ def clustering_process(file, fields, output_folder):
         if os.path.exists(p):
             customer_files.append(p)
 
-    # Include embedding artifacts produced during clustering for reproducibility
-    try:
-        emb_files = []
-        for f in os.listdir(output_folder):
-            if f == 'tfidf_vectorizer_ngram1.pkl' or (f.startswith('tfidf_svd_') and f.endswith('.pkl')) or f == 'word2vec_model.pkl':
-                emb_files.append(os.path.join(output_folder, f))
-        for p in emb_files:
-            if os.path.exists(p):
-                customer_files.append(p)
-    except Exception:
-        pass
+    # Defer adding embedding/model artifacts until after config is composed, so we can include only what's needed
 
-    # Prepare simple deployment collaterals for clustering: script + ssmp.conf capturing chosen model name
-    try:
-        from utils import copy_deployment_collaterals as _cdc
-        _cdc(source_dir='.', target_dir=output_folder, model="NLP Clustering")
-        # also provide the predictive clustering script for new rows (if a persisted model exists)
-        try:
-            from shutil import copyfile as _copyfile
-            pred_src = os.path.join('.', 'deployment_script_clustering_predict.py')
-            if os.path.exists(pred_src):
-                _copyfile(pred_src, os.path.join(output_folder, 'deployment_script_clustering_predict.py'))
-        except Exception:
-            pass
-        import configparser as _cp
-        import re as _re
-        cfg = _cp.ConfigParser()
-        cfg['DEFAULT'] = {}
-        # Persist the top model name from display_summary if available
-        try:
-            top_model_name = None
-            if not display_summary.empty and 'Model Name' in display_summary.columns:
-                top_model_name = str(display_summary.iloc[0]['Model Name'])
-            if top_model_name:
-                cfg['DEFAULT']['model_name'] = top_model_name
-                # if we persisted KMeans models, attempt to fill model_pkl_file_name for predict script
-                safe_name = _re.sub(r"[^A-Za-z0-9_.-]+", "_", top_model_name).strip("_")
-                pkl_guess = os.path.join(output_folder, f"{safe_name}.pkl")
-                if os.path.exists(pkl_guess):
-                    cfg['DEFAULT']['model_pkl_file_name'] = os.path.basename(pkl_guess)
-                # Set embedding config based on suffix in model name
-                emb_name = ''
-                emb_pkl = ''
-                svd_pkl = ''
-                if '[TFIDF]' in top_model_name.upper():
-                    emb_name = 'tfidf_svd'
-                    # standard TF-IDF vectorizer filename
-                    vec_path = os.path.join(output_folder, 'tfidf_vectorizer_ngram1.pkl')
-                    if os.path.exists(vec_path):
-                        emb_pkl = os.path.basename(vec_path)
-                    # try to find an SVD pkl in folder
-                    try:
-                        for f in os.listdir(output_folder):
-                            if f.startswith('tfidf_svd_') and f.endswith('.pkl'):
-                                svd_pkl = f
-                                break
-                    except Exception:
-                        pass
-                elif '[W2V]' in top_model_name.upper():
-                    emb_name = 'w2v'
-                    w2v_path = os.path.join(output_folder, 'word2vec_model.pkl')
-                    if os.path.exists(w2v_path):
-                        emb_pkl = os.path.basename(w2v_path)
-                # write embedding entries if deduced
-                if emb_name:
-                    cfg['DEFAULT']['embedding_name'] = emb_name
-                if emb_pkl:
-                    cfg['DEFAULT']['embedding_pkl_file_name'] = emb_pkl
-                if svd_pkl:
-                    cfg['DEFAULT']['svd_pkl_file_name'] = svd_pkl
-        except Exception:
-            pass
-        cfg['DEFAULT']['results_file_name'] = os.path.basename(output_result_file)
-        with open(os.path.join(output_folder, 'ssmp.conf'), 'w') as fh:
-            cfg.write(fh)
-        # add deployment artifacts to customer files
-        for f in ['deployment_script_clustering.py', 'deployment_script_clustering_predict.py', 'requirements.txt', 'ssmp.conf']:
-            pth = os.path.join(output_folder, f)
-            if os.path.exists(pth):
-                customer_files.append(pth)
-    except Exception as _e:
-        logging.warning(f"Unable to prepare NLP Clustering deployment collaterals: {_e}")
+    # Deployment artifacts generation disabled (only results workbooks/CSVs are produced)
 
     end_time = time.time()
     processing_logger["process_complete"] = True

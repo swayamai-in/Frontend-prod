@@ -1,11 +1,15 @@
 """
-Deployment script for NLP Clustering to apply a saved text cleaning + embedding + selected clustering model.
+Deployment script for NLP Clustering to export saved per-row cluster assignments.
 
 Usage (PowerShell):
-  python deployment_script_clustering.py --input data.csv --output assignments.csv
+    # Backward-compatible flags
+    python deployment_script_clustering.py --input data.xlsx --output assignments.xlsx
+
+    # Or just provide the input path (output will default to data_assignments.csv or data_assignments.xlsx)
+    python deployment_script_clustering.py data.csv
 
 Expects in the same folder:
-  - ssmp.conf with keys:
+    - swayamml.conf with keys:
       embedding_name (tfidf|bert|w2v)
       model_name (column name in clustering_Results.xlsx to use)
       results_file_name (clustering_Results.xlsx)
@@ -19,10 +23,11 @@ import sys
 import argparse
 import configparser
 import pandas as pd
+import re
 
 
 def load_config(base_dir: str) -> dict:
-    cfg_path = os.path.join(base_dir, 'ssmp.conf')
+    cfg_path = os.path.join(base_dir, 'swayamml.conf')
     if not os.path.exists(cfg_path):
         raise FileNotFoundError(f"Config not found: {cfg_path}")
     cp = configparser.ConfigParser()
@@ -35,11 +40,18 @@ def load_config(base_dir: str) -> dict:
     }
 
 
+def _resolve(base_dir: str, path: str) -> str:
+    if not path:
+        return ''
+    p = str(path)
+    return os.path.normpath(p) if os.path.isabs(p) else os.path.normpath(os.path.join(base_dir, p))
+
+
 def predict_assignments(input_path: str, output_path: str, base_dir: str | None = None):
     base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
     cfg = load_config(base_dir)
     # Load the previously generated clustering workbook to fetch assignments
-    res_path = os.path.join(base_dir, cfg.get('results_file_name', 'clustering_Results.xlsx'))
+    res_path = _resolve(base_dir, cfg.get('results_file_name', 'clustering_Results.xlsx'))
     if not os.path.exists(res_path):
         raise FileNotFoundError(f"Results workbook not found: {res_path}")
 
@@ -92,10 +104,30 @@ def predict_assignments(input_path: str, output_path: str, base_dir: str | None 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description='NLP Clustering Deployment (assignments exporter)')
-    p.add_argument('--input', required=True, help='Path to input CSV/XLSX')
-    p.add_argument('--output', required=True, help='Path to output CSV/XLSX containing assignments')
+    # Support both flags and positional args
+    p.add_argument('positional_input', nargs='?', help='Path to input CSV/XLSX')
+    p.add_argument('positional_output', nargs='?', help='Path to output CSV/XLSX containing assignments')
+    p.add_argument('--input', dest='flag_input', help='Path to input CSV/XLSX')
+    p.add_argument('--output', dest='flag_output', help='Path to output CSV/XLSX containing assignments')
     args = p.parse_args(argv)
-    predict_assignments(args.input, args.output)
+
+    # Resolve input path: flag wins
+    input_path = args.flag_input or args.positional_input
+    if not input_path:
+        p.error('An input file is required. Provide --input or a positional input path.')
+
+    # Resolve output path: flag wins; else positional; else default based on input
+    output_path = args.flag_output or args.positional_output
+    if not output_path:
+        base, ext = os.path.splitext(input_path)
+        if ext.lower() == '.csv':
+            output_path = f"{base}_assignments.csv"
+        elif ext.lower() in ('.xlsx', '.xls'):
+            output_path = f"{base}_assignments.xlsx"
+        else:
+            output_path = f"{base}_assignments.csv"
+
+    predict_assignments(input_path, output_path)
 
 
 if __name__ == '__main__':

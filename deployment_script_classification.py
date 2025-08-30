@@ -2,10 +2,14 @@
 Deployment script for NLP Classification.
 
 Usage (PowerShell):
-  python deployment_script_classification.py --input data.csv --output preds.csv
+    # Backward-compatible flags
+    python deployment_script_classification.py --input data.csv --output preds.csv
+
+    # Or just provide the input path (output will default to data_preds.csv or data_preds.xlsx)
+    python deployment_script_classification.py data.csv
 
 Expects in the same folder:
-  - ssmp.conf with keys:
+    - swayamml.conf with keys:
       embedding_name (tfidf_svd|w2v)
       model_pkl_file_name
       label_pkl_file_name
@@ -30,7 +34,7 @@ def _as_list(csv_str: str) -> list:
 
 
 def load_config(base_dir: str) -> dict:
-    cfg_path = os.path.join(base_dir, 'ssmp.conf')
+    cfg_path = os.path.join(base_dir, 'swayamml.conf')
     if not os.path.exists(cfg_path):
         raise FileNotFoundError(f"Config not found: {cfg_path}")
     cp = configparser.ConfigParser()
@@ -54,12 +58,13 @@ def load_embeddings(base_dir: str, cfg: dict):
         if not vec_path or not os.path.exists(vec_path):
             raise FileNotFoundError('TF-IDF vectorizer not found')
         vec = joblib.load(vec_path)
-        svd = None
         svd_name = cfg.get('svd_pkl')
-        if svd_name:
-            svd_path = os.path.join(base_dir, svd_name)
-            if os.path.exists(svd_path):
-                svd = joblib.load(svd_path)
+        if not svd_name:
+            raise FileNotFoundError('svd_pkl_file_name missing in config for tfidf_svd; please include the saved SVD .pkl')
+        svd_path = os.path.join(base_dir, svd_name)
+        if not os.path.exists(svd_path):
+            raise FileNotFoundError(f'SVD file not found: {svd_path}')
+        svd = joblib.load(svd_path)
         return ('tfidf_svd', vec, svd)
     if name.startswith('w2v'):
         w2v_path = os.path.join(base_dir, cfg.get('embedding_pkl', ''))
@@ -70,14 +75,19 @@ def load_embeddings(base_dir: str, cfg: dict):
     raise RuntimeError('Unsupported embedding_name for deployment. Use tfidf_svd or w2v.')
 
 
-def embed_texts(texts: pd.Series, emb_tuple):
+def embed_texts(texts: pd.Series, emb_tuple, debug: bool = False):
     kind, obj, svd = emb_tuple
     if kind == 'tfidf_svd':
         Xs = obj.transform(texts.astype('U'))
-        if svd is not None:
-            return svd.transform(Xs)
-        # fallback to dense tfidf if SVD missing
-        return Xs.toarray()
+        if debug:
+            try:
+                print(f"[DEBUG] TF-IDF matrix shape: {getattr(Xs, 'shape', None)}")
+            except Exception:
+                pass
+        out = svd.transform(Xs)
+        if debug:
+            print(f"[DEBUG] After SVD shape: {out.shape}")
+        return out
     if kind == 'w2v':
         try:
             from nltk.tokenize import word_tokenize
@@ -93,16 +103,21 @@ def embed_texts(texts: pd.Series, emb_tuple):
                 feats.append(arr.mean(axis=0))
             else:
                 feats.append(np.zeros(model.vector_size, dtype=np.float32))
-        return np.asarray(feats)
+        out = np.asarray(feats)
+        if debug:
+            print(f"[DEBUG] W2V feature matrix shape: {out.shape}")
+        return out
     raise RuntimeError('Unknown embedding tuple')
 
 
-def predict_file(input_path: str, output_path: str, base_dir: Optional[str] = None):
+def predict_file(input_path: str, output_path: str, base_dir: Optional[str] = None, debug: bool = False):
     base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
     cfg = load_config(base_dir)
     model = joblib.load(os.path.join(base_dir, cfg['model']))
     label_enc = joblib.load(os.path.join(base_dir, cfg['label']))
     emb_tuple = load_embeddings(base_dir, cfg)
+    if debug:
+        print(f"[DEBUG] Embedding: {cfg.get('embedding_name')}  | Model: {cfg.get('model')}  | Label: {cfg.get('label')}")
 
     # Read input
     _, ext = os.path.splitext(input_path.lower())
@@ -121,7 +136,10 @@ def predict_file(input_path: str, output_path: str, base_dir: Optional[str] = No
         else:
             raise RuntimeError('No Cleaned_data and no textual columns to build it from.')
 
-    X = embed_texts(df['Cleaned_data'], emb_tuple)
+    X = embed_texts(df['Cleaned_data'], emb_tuple, debug=debug)
+    if debug:
+        expected = getattr(model, 'n_features_in_', 'unknown')
+        print(f"[DEBUG] Final X shape: {getattr(X, 'shape', None)} | Model expects n_features_in_: {expected}")
     preds = model.predict(X)
     out_df = df.copy()
     out_df['predicted_label_encoded'] = preds
@@ -149,10 +167,32 @@ def predict_file(input_path: str, output_path: str, base_dir: Optional[str] = No
 
 def main(argv=None):
     p = argparse.ArgumentParser(description='NLP Classification Deployment Predictor')
-    p.add_argument('--input', required=True, help='Path to input CSV/XLSX')
-    p.add_argument('--output', required=True, help='Path to output predictions CSV/XLSX')
+    # Support both flags and positional args (positional are optional)
+    p.add_argument('positional_input', nargs='?', help='Path to input CSV/XLSX')
+    p.add_argument('positional_output', nargs='?', help='Path to output CSV/XLSX')
+    p.add_argument('--input', dest='flag_input', help='Path to input CSV/XLSX')
+    p.add_argument('--output', dest='flag_output', help='Path to output predictions CSV/XLSX')
+    p.add_argument('--debug', action='store_true', help='Print embedding and feature shapes to diagnose mismatches')
     args = p.parse_args(argv)
-    predict_file(args.input, args.output)
+
+    # Resolve input path: flag wins over positional
+    input_path = args.flag_input or args.positional_input
+    if not input_path:
+        p.error('An input file is required. Provide --input or a positional input path.')
+
+    # Resolve output path: flag wins; else positional; else default based on input
+    output_path = args.flag_output or args.positional_output
+    if not output_path:
+        base, ext = os.path.splitext(input_path)
+        if ext.lower() == '.csv':
+            output_path = f"{base}_preds.csv"
+        elif ext.lower() in ('.xlsx', '.xls'):
+            output_path = f"{base}_preds.xlsx"
+        else:
+            # unknown extension, default to CSV
+            output_path = f"{base}_preds.csv"
+
+    predict_file(input_path, output_path, debug=args.debug)
 
 
 if __name__ == '__main__':

@@ -711,7 +711,7 @@ def regression_process(file, fields, target, output_folder, selection_policy: st
             config["DEFAULT"]["numerical_cols"] = ", ".join(list(numerical_cols_scaled.keys())) if numerical_cols_scaled else ""
             config["DEFAULT"]["regression_type"] = "Mixed Regression"
 
-            config_file_name = "ssmp.conf"
+            config_file_name = "swayamml.conf"
             output_config_file = os.path.join(output_folder, config_file_name)
             with open(output_config_file, "w") as f:
                 config.write(f)
@@ -744,7 +744,7 @@ def regression_process(file, fields, target, output_folder, selection_policy: st
             config["DEFAULT"]["cols"] = ", ".join(fields)
             config["DEFAULT"]["regression_type"] = "NLP"
 
-            config_file_name = "ssmp.conf"
+            config_file_name = "swayamml.conf"
             output_config_file = os.path.join(output_folder, config_file_name)
             with open(output_config_file, "w") as f:
                 config.write(f)
@@ -774,7 +774,7 @@ def regression_process(file, fields, target, output_folder, selection_policy: st
             config["DEFAULT"]["numerical_cols"] = ", ".join(list(numerical_cols_scaled.keys())) if numerical_cols_scaled else ""
             config["DEFAULT"]["regression_type"] = "NON NLP"
 
-            config_file_name = "ssmp.conf"
+            config_file_name = "swayamml.conf"
             output_config_file = os.path.join(output_folder, config_file_name)
             with open(output_config_file, "w") as f:
                 config.write(f)

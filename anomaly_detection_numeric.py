@@ -8,6 +8,7 @@ from sklearn.preprocessing import RobustScaler
 from sklearn.metrics import silhouette_score, calinski_harabasz_score
 import joblib
 import re
+import json
 
 # PyOD models
 from pyod.models.iforest import IForest
@@ -194,11 +195,12 @@ def anomaly_detection_numeric_process(
         combined = pd.concat(result_frames, axis=1)
         combined_out = op.join(output_folder, 'anomalies_per_column.csv')
         # Write without DataFrame index; identifier column already included
-        combined.reset_index(drop=True, inplace=True) if 'index' in combined.columns else None
+        if 'index' in combined.columns:
+            combined = combined.reset_index(drop=True)
         combined.to_csv(combined_out, index=False)
         outputs.append(op.basename(combined_out))
 
-        # Write a generic per-column deployment script (once)
+        # Write per-column deployment script (positional args supported)
         try:
             dep_path = op.join(output_folder, 'deployment_script_anomaly_numeric_per_column.py')
             with open(dep_path, 'w', encoding='utf-8') as f:
@@ -207,7 +209,6 @@ def anomaly_detection_numeric_process(
         except Exception:
             pass
 
-        # For per-column mode, we do not export a single model; users may rerun for a chosen column.
         num_models = len(num_cols) * 6
         return summary_df, outputs, num_models
 
@@ -247,6 +248,16 @@ def anomaly_detection_numeric_process(
     joblib.dump(r['estimator'], op.join(output_folder, 'anomaly_model.pkl'))
     outputs.extend(['imputer.pkl', 'scaler.pkl', 'anomaly_model.pkl'])
 
+    # Persist feature column names used during training to aid deployment alignment
+    try:
+        with open(op.join(output_folder, 'feature_columns.json'), 'w', encoding='utf-8') as f:
+            json.dump(cols, f, ensure_ascii=False, indent=2)
+        with open(op.join(output_folder, 'feature_columns.txt'), 'w', encoding='utf-8') as f:
+            f.write("\n".join(cols))
+        outputs.extend(['feature_columns.json', 'feature_columns.txt'])
+    except Exception:
+        pass
+
     # Write a simple deployment script next to artifacts
     try:
         dep_path = op.join(output_folder, 'deployment_script_anomaly_numeric.py')
@@ -264,6 +275,8 @@ DEPLOYMENT_SCRIPT_CONTENT = r"""
 import argparse
 import os
 import os.path as op
+import sys
+import json
 import pandas as pd
 import numpy as np
 import joblib
@@ -277,44 +290,161 @@ def _load(file_path: str) -> pd.DataFrame:
         return pd.read_excel(file_path)
 
 
-def main():
-    p = argparse.ArgumentParser(description='Run anomaly detection (numeric) using saved artifacts')
-    p.add_argument('--input', required=True, help='Path to input CSV/Excel with numeric columns')
-    p.add_argument('--output', required=True, help='Path to write CSV with is_anomaly and anomaly_score')
-    args = p.parse_args()
+def _get_expected_n_features(imputer) -> int:
+    n = getattr(imputer, 'n_features_in_', None)
+    if n is None:
+        stats = getattr(imputer, 'statistics_', None)
+        if stats is not None:
+            n = int(stats.shape[0])
+    if not n:
+        raise SystemExit('Unable to infer expected feature count from imputer.')
+    return int(n)
 
-    df = _load(args.input)
-    num_df = df.select_dtypes(include=[np.number]).copy()
-    if num_df.shape[1] == 0:
-        raise SystemExit('No numeric columns found in input file.')
+
+def _load_training_columns(artifacts_dir: str, expected_n: int | None = None):
+    json_path = op.join(artifacts_dir, 'feature_columns.json')
+    txt_path = op.join(artifacts_dir, 'feature_columns.txt')
+    if op.exists(json_path):
+        try:
+            with open(json_path, 'r', encoding='utf-8') as f:
+                cols = json.load(f)
+            if isinstance(cols, list) and all(isinstance(c, str) for c in cols):
+                return cols
+        except Exception:
+            pass
+    if op.exists(txt_path):
+        try:
+            with open(txt_path, 'r', encoding='utf-8') as f:
+                cols = [line.strip() for line in f if line.strip()]
+            if cols:
+                return cols
+        except Exception:
+            pass
+    csv_path = op.join(artifacts_dir, 'anomalies.csv')
+    if op.exists(csv_path):
+        try:
+            sample_df = pd.read_csv(csv_path, nrows=100)
+            cols = list(sample_df.columns)
+            if 'is_anomaly' in cols:
+                idx = cols.index('is_anomaly')
+                pre = cols[:idx]
+                num_cols = [c for c in pre if pd.api.types.is_numeric_dtype(sample_df[c])]
+                if expected_n and len(num_cols) != expected_n:
+                    if len(pre) > len(num_cols) and len(num_cols) > expected_n:
+                        num_cols = num_cols[-expected_n:]
+                    elif len(num_cols) > expected_n:
+                        num_cols = num_cols[:expected_n]
+                    elif len(num_cols) < expected_n:
+                        pass
+                if num_cols:
+                    return num_cols
+        except Exception:
+            pass
+    return None
+
+
+def _align_features(df: pd.DataFrame, feature_names):
+    data = {}
+    for col in feature_names:
+        if col in df.columns:
+            data[col] = pd.to_numeric(df[col], errors='coerce')
+        else:
+            data[col] = np.nan
+    return pd.DataFrame(data, index=df.index)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description='Run anomaly detection (numeric) using saved artifacts')
+    # Support both flags and positional args
+    p.add_argument('positional_input', nargs='?', help='Path to input CSV/Excel with numeric columns')
+    p.add_argument('positional_output', nargs='?', help='Path to write predictions CSV/XLSX')
+    p.add_argument('--input', dest='flag_input', help='Path to input CSV/Excel with numeric columns')
+    p.add_argument('--output', dest='flag_output', help='Path to write predictions CSV/XLSX')
+    p.add_argument('--allow-mismatch', action='store_true',
+                   help='If feature count differs from training, select first N numeric columns or pad with NaN to match expected feature count.')
+    p.add_argument('--features', default=None,
+                   help='Comma-separated list of feature column names in the exact order used for training. Overrides auto-detection.')
+    args = p.parse_args(argv)
+
+    inp = args.flag_input or args.positional_input
+    if not inp:
+        p.error('An input file is required. Provide --input or a positional input path.')
+    outp = args.flag_output or args.positional_output
+    if not outp:
+        base, ext = op.splitext(inp)
+        outp = f"{base}_anomalies.csv" if ext.lower() == '.csv' else f"{base}_anomalies.xlsx"
+
+    df = _load(inp)
 
     here = op.dirname(op.abspath(__file__))
     imputer = joblib.load(op.join(here, 'imputer.pkl'))
     scaler = joblib.load(op.join(here, 'scaler.pkl'))
     model = joblib.load(op.join(here, 'anomaly_model.pkl'))
 
-    X = scaler.transform(imputer.transform(num_df.values))
+    expected_n = _get_expected_n_features(imputer)
+    training_cols = None
+    if args.features:
+        training_cols = [c.strip() for c in args.features.split(',') if c.strip()]
+    if not training_cols:
+        training_cols = _load_training_columns(here, expected_n)
+
+    if training_cols:
+        feat_df = _align_features(df, training_cols)
+        if feat_df.shape[1] != expected_n:
+            if feat_df.shape[1] > expected_n:
+                feat_df = feat_df.iloc[:, :expected_n]
+            else:
+                for i in range(expected_n - feat_df.shape[1]):
+                    feat_df[f'_missing_{i}'] = np.nan
+    else:
+        num_df = df.select_dtypes(include=[np.number]).copy()
+        if num_df.shape[1] == 0:
+            raise SystemExit('No numeric columns found in input file.')
+        if num_df.shape[1] != expected_n:
+            if args.allow_mismatch:
+                if num_df.shape[1] > expected_n:
+                    print(f"[warn] Input has {num_df.shape[1]} numeric columns; expected {expected_n}. Using the first {expected_n} columns.", file=sys.stderr)
+                    feat_df = num_df.iloc[:, :expected_n]
+                else:
+                    print(f"[warn] Input has {num_df.shape[1]} numeric columns; expected {expected_n}. Padding with NaNs to reach {expected_n}.", file=sys.stderr)
+                    feat_df = num_df.copy()
+                    for i in range(expected_n - num_df.shape[1]):
+                        feat_df[f'_missing_{i}'] = np.nan
+            else:
+                raise SystemExit(
+                    f"Feature mismatch: input has {num_df.shape[1]} numeric columns but the trained imputer expects {expected_n}. "
+                    f"Provide --features with the training column names, place feature_columns.json next to artifacts, or rerun with --allow-mismatch."
+                )
+        else:
+            feat_df = num_df
+
+    X = scaler.transform(imputer.transform(feat_df.values))
     labels = model.predict(X)
-    # decision_function/decision_scores_ might differ; try both
-    scores = getattr(model, 'decision_scores_', None)
-    if scores is None:
+    scores = None
+    try:
+        scores = model.decision_function(X)
+    except Exception:
         try:
-            scores = model.decision_function(X)
+            scores = model.score_samples(X)
         except Exception:
             scores = None
     if scores is None:
-        # fallback: zeros
         scores = np.zeros(len(labels))
 
-    out = num_df.copy()
+    # Include all original columns in the output, then append anomaly flags/scores
+    out = df.copy()
     out['is_anomaly'] = labels
     out['anomaly_score'] = scores
-    out.to_csv(args.output, index=False)
+    if outp.lower().endswith('.xlsx'):
+        with pd.ExcelWriter(outp, engine='openpyxl') as w:
+            out.to_excel(w, index=False)
+    else:
+        out.to_csv(outp, index=False)
 
-    print('Wrote', args.output)
+    print('Wrote', outp)
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
 """
 
 
@@ -323,6 +453,7 @@ import argparse
 import os
 import os.path as op
 import re
+import sys
 import pandas as pd
 import numpy as np
 import joblib
@@ -342,34 +473,68 @@ def _load(file_path: str) -> pd.DataFrame:
         return pd.read_excel(file_path)
 
 
-def main():
+def _resolve_input_path(path: str, script_dir: str) -> str:
+    # Return an absolute path. Try as-is, then relative to CWD, then relative to the script directory.
+    # as provided (absolute or relative to CWD)
+    cand = op.abspath(path)
+    if op.exists(cand):
+        return cand
+    # relative to script directory
+    cand2 = op.join(script_dir, path)
+    if op.exists(cand2):
+        return cand2
+    raise SystemExit(
+        f"Input file not found: '{path}'. Tried: '{cand}' and '{cand2}'. "
+        "Provide a full path or place the file alongside this script."
+    )
+
+
+def main(argv=None):
     p = argparse.ArgumentParser(description='Apply saved per-column anomaly model to new data')
-    p.add_argument('--input', required=True, help='Path to input CSV/Excel with the column present')
-    p.add_argument('--output', required=True, help='Path to write CSV with <col>_is_anomaly and <col>_score')
-    p.add_argument('--column', required=True, help='Column name in the input to score')
-    p.add_argument('--id-column', default=None, help='Optional identifier column to include in the output')
+    # Support both flags and positional args: input, column, [output]
+    p.add_argument('positional_input', nargs='?', help='Path to input CSV/Excel with the column present')
+    p.add_argument('positional_column', nargs='?', help='Column name in the input to score')
+    p.add_argument('positional_output', nargs='?', help='Path to write predictions CSV/XLSX')
+    p.add_argument('--input', dest='flag_input', help='Path to input CSV/Excel with the column present')
+    p.add_argument('--output', dest='flag_output', help='Path to write predictions CSV/XLSX')
+    p.add_argument('--column', dest='flag_column', help='Column name in the input to score')
+    p.add_argument('--id-column', default=None, help='Optional identifier column (kept for compatibility; output includes all columns)')
     p.add_argument('--artifacts-dir', default=None, help='Directory containing imputer_*.pkl, scaler_*.pkl, anomaly_model_*.pkl; defaults to this script\'s directory')
     p.add_argument('--artifact-name', default=None, help='Override safe artifact name if different from the column name')
-    args = p.parse_args()
+    args = p.parse_args(argv)
 
-    df = _load(args.input)
-    if args.column not in df.columns:
-        raise SystemExit(f"Column '{args.column}' not found in input.")
+    inp = args.flag_input or args.positional_input
+    col = args.flag_column or args.positional_column
+    if not inp:
+        p.error('An input file is required. Provide --input or a positional input path.')
+    if not col:
+        p.error('A column name is required. Provide --column or a positional column argument.')
 
-    safe = args.artifact_name or _safe_name(args.column)
+    outp = args.flag_output or args.positional_output
+    base, ext = op.splitext(inp)
+    safe_col = _safe_name(col)
+    if not outp:
+        outp = f"{base}_{safe_col}_anomalies.csv" if ext.lower() == '.csv' else f"{base}_{safe_col}_anomalies.xlsx"
+
     here = args.artifacts_dir or op.dirname(op.abspath(__file__))
+    inp_resolved = _resolve_input_path(inp, here)
+    df = _load(inp_resolved)
+    if col not in df.columns:
+        raise SystemExit(f"Column '{col}' not found in input.")
+
+    safe = args.artifact_name or _safe_name(col)
     imp_path = op.join(here, f'imputer_{safe}.pkl')
     sc_path = op.join(here, f'scaler_{safe}.pkl')
     mdl_path = op.join(here, f'anomaly_model_{safe}.pkl')
     if not (op.exists(imp_path) and op.exists(sc_path) and op.exists(mdl_path)):
-        raise SystemExit('Required artifacts not found for column: ' + args.column)
+        raise SystemExit('Required artifacts not found for column: ' + col)
 
     imputer = joblib.load(imp_path)
     scaler = joblib.load(sc_path)
     model = joblib.load(mdl_path)
 
     # build 2D matrix for the single column
-    col_df = pd.DataFrame({args.column: pd.to_numeric(df[args.column], errors='coerce')})
+    col_df = pd.DataFrame({col: pd.to_numeric(df[col], errors='coerce')})
     X = scaler.transform(imputer.transform(col_df.values))
     labels = model.predict(X)
     scores = getattr(model, 'decision_scores_', None)
@@ -381,16 +546,18 @@ def main():
     if scores is None:
         scores = np.zeros(len(labels))
 
-    out_cols = {}
-    if args.id_column and args.id_column in df.columns:
-        out_cols[args.id_column] = df[args.id_column].values
-    out_cols[f"{args.column}_is_anomaly"] = labels
-    out_cols[f"{args.column}_score"] = scores
-    out = pd.DataFrame(out_cols)
-    out.to_csv(args.output, index=False)
-    print('Wrote', args.output)
+    # Include all original columns, then append this column's anomaly flags and scores
+    out = df.copy()
+    out[f'{col}_is_anomaly'] = labels
+    out[f'{col}_score'] = scores
+    if outp.lower().endswith('.xlsx'):
+        with pd.ExcelWriter(outp, engine='openpyxl') as w:
+            out.to_excel(w, index=False)
+    else:
+        out.to_csv(outp, index=False)
 
+    print('Wrote', outp)
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
 """

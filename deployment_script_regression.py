@@ -2,10 +2,13 @@
 Deployment script for NLP/Mixed Regression.
 
 Usage (PowerShell):
-  python deployment_script_regression.py --input data.csv --output preds.csv
+    # Flags
+    python deployment_script_regression.py --input data.csv --output preds.csv
+    # Or positional args
+    python deployment_script_regression.py data.csv preds.csv
 
 Expects the following in the same folder:
-  - ssmp.conf (embedding_name, model_pkl_file_name, embedding_pkl_file_name, encoding_pkl_file_name, imputer_pkl_file_name, scaler_pkl_file_name, features, numerical_cols)
+    - swayamml.conf with keys: embedding_name, model_pkl_file_name, embedding_pkl_file_name, encoding_pkl_file_name, imputer_pkl_file_name, scaler_pkl_file_name, features, numerical_cols
   - <model>.pkl and embedding model/vectorizer pkl as per embedding_name
   - encoding.pkl, imputer.pkl, scaler.pkl if numeric features are used
 """
@@ -25,7 +28,7 @@ def _as_list(csv_str: str) -> list:
 
 
 def load_config(base_dir: str) -> dict:
-    cfg_path = os.path.join(base_dir, 'ssmp.conf')
+    cfg_path = os.path.join(base_dir, 'swayamml.conf')
     if not os.path.exists(cfg_path):
         raise FileNotFoundError(f"Config not found: {cfg_path}")
     cp = configparser.ConfigParser()
@@ -102,11 +105,14 @@ def impute_and_scale_numeric(df: pd.DataFrame, numerical_cols: list, imputer, sc
     for c in num:
         if c in out.columns and out[c].dtype == object:
             out[c] = pd.to_numeric(out[c], errors='coerce')
-    X = out.reindex(columns=num, fill_value=0)
+    # Build matrix with NaN for missing cols so the imputer can apply training statistics
+    X = out.reindex(columns=num)
     if imputer is not None:
-        X = pd.DataFrame(imputer.transform(X.to_numpy()), index=out.index, columns=num)
+        Xt = imputer.transform(X)
+        X = pd.DataFrame(Xt, index=out.index, columns=num)
     if scaler is not None:
-        X = pd.DataFrame(scaler.transform(X.to_numpy()), index=out.index, columns=num)
+        Xt = scaler.transform(X)
+        X = pd.DataFrame(Xt, index=out.index, columns=num)
     out.loc[:, num] = X
     return out
 
@@ -114,7 +120,21 @@ def impute_and_scale_numeric(df: pd.DataFrame, numerical_cols: list, imputer, sc
 from typing import Optional
 
 
-def predict_file(input_path: str, output_path: str, base_dir: Optional[str] = None):
+def _resolve_input_path(path: str, script_dir: str) -> str:
+    # Try as provided (absolute or relative to CWD)
+    cand = os.path.abspath(path)
+    if os.path.exists(cand):
+        return cand
+    # Try relative to script directory
+    cand2 = os.path.join(script_dir, path)
+    if os.path.exists(cand2):
+        return cand2
+    raise SystemExit(
+        f"Input file not found: '{path}'. Tried: '{cand}' and '{cand2}'. Provide a full path or place the file alongside this script."
+    )
+
+
+def predict_file(input_path: str, output_path: str, base_dir: Optional[str] = None, override_features: Optional[list] = None, override_num_cols: Optional[list] = None):
     base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
     cfg = load_config(base_dir)
     model, embedding, enc, imp, scl = load_artifacts(base_dir, cfg)
@@ -141,8 +161,8 @@ def predict_file(input_path: str, output_path: str, base_dir: Optional[str] = No
     X_emb = build_embeddings(df, cfg, embedding)
 
     # Append numeric features if configured
-    final_feats = list(cfg.get('features', []))
-    num_cols = list(cfg.get('numerical_cols', []))
+    final_feats = list(override_features) if override_features is not None else list(cfg.get('features', []))
+    num_cols = list(override_num_cols) if override_num_cols is not None else list(cfg.get('numerical_cols', []))
     if final_feats or num_cols:
         dfp = apply_encodings(df, enc)
         dfp = impute_and_scale_numeric(dfp, num_cols, imp, scl)
@@ -165,10 +185,30 @@ def predict_file(input_path: str, output_path: str, base_dir: Optional[str] = No
 
 def main(argv=None):
     p = argparse.ArgumentParser(description='NLP/Mixed Regression Deployment Predictor')
-    p.add_argument('--input', required=True, help='Path to input CSV/XLSX')
-    p.add_argument('--output', required=True, help='Path to output predictions CSV/XLSX')
+    # Support flags and positional args
+    p.add_argument('positional_input', nargs='?', help='Path to input CSV/XLSX')
+    p.add_argument('positional_output', nargs='?', help='Path to output predictions CSV/XLSX')
+    p.add_argument('--input', dest='flag_input', help='Path to input CSV/XLSX')
+    p.add_argument('--output', dest='flag_output', help='Path to output predictions CSV/XLSX')
+    # Optional overrides
+    p.add_argument('--features', default=None, help='Comma-separated list of numeric features in the exact training order (overrides config).')
+    p.add_argument('--numerical-cols', default=None, help='Comma-separated list of original numeric columns to impute/scale (overrides config).')
     args = p.parse_args(argv)
-    predict_file(args.input, args.output)
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    inp = args.flag_input or args.positional_input
+    if not inp:
+        p.error('An input file is required. Provide --input or a positional input path.')
+    outp = args.flag_output or args.positional_output
+    if not outp:
+        base, ext = os.path.splitext(inp)
+        outp = f"{base}_preds.csv" if ext.lower() == '.csv' else f"{base}_preds.xlsx"
+
+    inp_resolved = _resolve_input_path(inp, here)
+    override_features = [c.strip() for c in args.features.split(',')] if args.features else None
+    override_num_cols = [c.strip() for c in args.numerical_cols.split(',')] if args.numerical_cols else None
+
+    predict_file(inp_resolved, outp, base_dir=here, override_features=override_features, override_num_cols=override_num_cols)
 
 
 if __name__ == '__main__':

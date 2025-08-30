@@ -114,9 +114,9 @@ def classification_process(file, fields, label, output_folder):
         X_test_tfidf_svd = embeddings.svd_transform(tfidf_sparse_test)
     except Exception as e:
         logging.warning("SVD failed; falling back to dense TF-IDF: %s", e)
-    import numpy as _np
-    X_train_tfidf_svd = _np.asarray(tfidf_sparse_train.todense())
-    X_test_tfidf_svd = _np.asarray(tfidf_sparse_test.todense())
+        import numpy as _np
+        X_train_tfidf_svd = _np.asarray(tfidf_sparse_train.todense())
+        X_test_tfidf_svd = _np.asarray(tfidf_sparse_test.todense())
 
     # --- Optional: Word2Vec (if gensim available) ---
     use_w2v = False
@@ -355,10 +355,10 @@ def classification_process(file, fields, label, output_folder):
     except Exception as e:
         logging.warning("Could not produce sample predictions: %s", e)
 
-    # Create deployment collaterals (script + ssmp.conf) for NLP Classification
+    # Create deployment collaterals (script + swayamml.conf) for NLP Classification
     try:
         copy_deployment_collaterals(source_dir='.', target_dir=output_folder, model="NLP Classification")
-        # Build ssmp.conf with embedding/model details
+        # Build swayamml.conf with embedding/model details
         import configparser as _cp
         cfg = _cp.ConfigParser()
         cfg['DEFAULT'] = {}
@@ -383,10 +383,10 @@ def classification_process(file, fields, label, output_folder):
             cfg['DEFAULT']['embedding_pkl_file_name'] = 'word2vec_model.pkl'
         # Label encoder
         cfg['DEFAULT']['label_pkl_file_name'] = label_pkl_file_name
-        with open(os.path.join(output_folder, 'ssmp.conf'), 'w') as fh:
+        with open(os.path.join(output_folder, 'swayamml.conf'), 'w') as fh:
             cfg.write(fh)
         # Ensure script + config listed as customer files
-        for f in ['deployment_script_classification.py', 'requirements.txt', 'ssmp.conf']:
+        for f in ['deployment_script_classification.py', 'requirements.txt', 'swayamml.conf']:
             pth = os.path.join(output_folder, f)
             if os.path.exists(pth):
                 customer_files.append(f)

@@ -32,8 +32,11 @@ def test_regression_non_nlp_flow(tmp_path, tmp_output_dir):
 
     # There should be a model and encoding artifacts
     assert any(str(p).endswith('_model.pkl') for p in (tmp_output_dir.iterdir()))
-    for art in ['encoding.pkl','imputer.pkl','scaler.pkl','ssmp.conf']:
+    # Expect new config name; allow legacy for backward-compat
+    required = ['encoding.pkl','imputer.pkl','scaler.pkl']
+    for art in required:
         assert (tmp_output_dir / art).exists(), f"Missing {art}"
+    assert (tmp_output_dir / 'swayamml.conf').exists(), "Missing swayamml.conf"
 
     # Run NON-NLP deployment script if present
     dep = tmp_output_dir / 'deployment_script_regression_non_nlp.py'

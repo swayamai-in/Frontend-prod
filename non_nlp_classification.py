@@ -41,13 +41,15 @@ def _build_preprocessor(df: pd.DataFrame, feat_cols: List[str]) -> Tuple[ColumnT
     ])
     # Build OneHotEncoder compatible across scikit-learn versions
     try:
-        ohe = OneHotEncoder(handle_unknown='ignore', sparse_output=False)  # sklearn >=1.2
+        # sklearn >= 1.2
+        ohe = OneHotEncoder(handle_unknown='ignore', sparse_output=False)
     except TypeError:
-        ohe = OneHotEncoder(handle_unknown='ignore', sparse=False)  # sklearn <1.2
+        # sklearn < 1.2
+        ohe = OneHotEncoder(handle_unknown='ignore', sparse=False)
 
     cat_pipe = Pipeline([
         ('imputer', SimpleImputer(strategy='most_frequent')),
-        ('oh', ohe)
+        ('ohe', ohe),
     ])
 
     pre = ColumnTransformer(
@@ -55,62 +57,42 @@ def _build_preprocessor(df: pd.DataFrame, feat_cols: List[str]) -> Tuple[ColumnT
             ('num', num_pipe, num_cols),
             ('cat', cat_pipe, cat_cols),
         ],
-        remainder='drop'
+        remainder='drop',
+        sparse_threshold=0.0,
+        n_jobs=None,
     )
+
     return pre, num_cols, cat_cols
 
 
-def _candidates_and_grids(random_state: int = 42) -> Tuple[Dict[str, Any], Dict[str, Dict[str, list]]]:
-    """Return base estimators and their small hyperparameter grids (unprefixed)."""
+def _candidates_and_grids() -> Tuple[Dict[str, Any], Dict[str, Dict[str, Any]]]:
+    """
+    Define candidate estimators and simple hyperparameter grids.
+    Returns (models, grids)
+    """
     ests: Dict[str, Any] = {
-        'logistic_regression': LogisticRegression(max_iter=500, n_jobs=None, solver='lbfgs'),
-        'random_forest': RandomForestClassifier(random_state=random_state, n_jobs=-1),
-        'gradient_boosting': GradientBoostingClassifier(random_state=random_state),
-        'extra_trees': ExtraTreesClassifier(random_state=random_state, n_jobs=-1),
-        'svc_rbf': SVC(kernel='rbf', probability=True, random_state=random_state),
-        'linear_sgd': SGDClassifier(loss='log_loss', random_state=random_state),  # linear classifier
+        'logreg': LogisticRegression(max_iter=1000, solver='lbfgs', random_state=42),
+        'sgd': SGDClassifier(loss='log_loss', max_iter=1000, tol=1e-3, random_state=42),
+        'rf': RandomForestClassifier(n_estimators=200, random_state=42),
+        'et': ExtraTreesClassifier(n_estimators=300, random_state=42),
+        'gb': GradientBoostingClassifier(random_state=42),
+        'svc': SVC(probability=True, random_state=42),
     }
 
-    grids: Dict[str, Dict[str, list]] = {
-        'logistic_regression': {
-            'C': [0.5, 1.0, 2.0]
-        },
-        'random_forest': {
-            'n_estimators': [200, 400],
-            'max_depth': [None, 10],
-            'max_features': ['sqrt']
-        },
-        'gradient_boosting': {
-            'n_estimators': [100, 200],
-            'learning_rate': [0.05, 0.1],
-            'max_depth': [2, 3]
-        },
-        'extra_trees': {
-            'n_estimators': [300, 500],
-            'max_depth': [None, 10],
-            'max_features': ['sqrt']
-        },
-        'svc_rbf': {
-            'C': [0.5, 1.0, 2.0],
-            'gamma': ['scale']
-        },
-        'linear_sgd': {
-            'alpha': [1e-4, 1e-3],
-            'penalty': ['l2', 'l1']
-        },
+    grids: Dict[str, Dict[str, Any]] = {
+        'logreg': {'C': [0.1, 1.0, 10.0]},
+        'sgd': {'alpha': [1e-4, 1e-3], 'penalty': ['l2', 'l1']},
+        # Avoid None for max_depth in grids so results don't show None
+        'rf': {'n_estimators': [200, 400], 'max_depth': [10, 20, 30]},
+        'et': {'n_estimators': [300, 600], 'max_depth': [10, 20, 30]},
+        'gb': {'n_estimators': [100, 200], 'learning_rate': [0.05, 0.1]},
+        'svc': {'C': [0.5, 1.0, 2.0], 'kernel': ['rbf', 'linear']},
     }
 
-    # Optional: XGBoost if available
+    # Optional XGBoost candidate
     try:
         from xgboost import XGBClassifier  # type: ignore
-        ests['xgboost'] = XGBClassifier(
-            objective='multi:softprob',  # overridden later based on classes
-            eval_metric='logloss',
-            tree_method='hist',
-            random_state=random_state,
-            verbosity=0,
-            use_label_encoder=False
-        )
+        ests['xgboost'] = XGBClassifier(random_state=42, verbosity=0, use_label_encoder=False)
         grids['xgboost'] = {
             'n_estimators': [200, 400],
             'max_depth': [3, 5],
@@ -362,7 +344,11 @@ def non_nlp_classification_process(file_path: str, fields: List[str], label: str
     except Exception:
         pass
 
-    sample_out = pd.concat([sample_in.reset_index(drop=True), pd.Series(sample_pred, name='predicted_label'), proba_df], axis=1)
+    # Include original sample input columns, predicted label, and probabilities
+    sample_out = sample_in.reset_index(drop=True).copy()
+    sample_out['predicted_label'] = pd.Series(sample_pred, index=sample_out.index)
+    if not proba_df.empty:
+        sample_out = pd.concat([sample_out, proba_df.reset_index(drop=True)], axis=1)
     sample_csv = op.join(output_folder, 'sample_prediction_classification.csv')
     sample_out.to_csv(sample_csv, index=False)
 
@@ -385,6 +371,7 @@ DEPLOYMENT_SCRIPT = r"""
 import argparse
 import os.path as op
 import os
+import sys
 import pandas as pd
 import joblib
 
@@ -397,14 +384,60 @@ def _load(file_path: str) -> pd.DataFrame:
         return pd.read_excel(file_path)
 
 
-def main():
+def _expected_columns_from_pipeline(model) -> list | None:
+    try:
+        pre = model.named_steps.get('pre') if hasattr(model, 'named_steps') else None
+    except Exception:
+        pre = None
+    if pre is None:
+        return None
+    cols = []
+    tups = getattr(pre, 'transformers_', None) or getattr(pre, 'transformers', None)
+    if not tups:
+        return None
+    for item in tups:
+        try:
+            columns = item[2]
+            if columns is None:
+                continue
+            if isinstance(columns, (list, tuple)):
+                cols.extend(list(columns))
+            elif hasattr(columns, '__iter__') and not isinstance(columns, str):
+                cols.extend(list(columns))
+        except Exception:
+            continue
+    seen = set()
+    ordered = []
+    for c in cols:
+        if c not in seen:
+            seen.add(c)
+            ordered.append(c)
+    return ordered
+
+
+def main(argv=None):
     p = argparse.ArgumentParser(description='Apply classification model (numerical/categorical) to new data')
-    p.add_argument('--input', required=True, help='Path to input CSV/Excel with the same feature columns used for training')
-    p.add_argument('--output', required=True, help='Path to write predictions CSV')
-    args = p.parse_args()
+    # Support both flags and positional args
+    p.add_argument('positional_input', nargs='?', help='Path to input CSV/Excel with the same feature columns used for training')
+    p.add_argument('positional_output', nargs='?', help='Path to write predictions CSV/XLSX')
+    p.add_argument('--input', dest='flag_input', help='Path to input CSV/Excel with the same feature columns used for training')
+    p.add_argument('--output', dest='flag_output', help='Path to write predictions CSV/XLSX')
+    args = p.parse_args(argv)
+
+    inp = args.flag_input or args.positional_input
+    if not inp:
+        p.error('An input file is required. Provide --input or a positional input path.')
+    outp = args.flag_output or args.positional_output
+    if not outp:
+        base, ext = op.splitext(inp)
+        outp = f"{base}_preds.csv" if ext.lower() == '.csv' else f"{base}_preds.xlsx"
 
     here = op.dirname(op.abspath(__file__))
-    model = joblib.load(op.join(here, 'classification_model.pkl'))
+    model_path = op.join(here, 'classification_model.pkl')
+    if not op.exists(model_path):
+        print('Missing model artifact:', model_path)
+        sys.exit(1)
+    model = joblib.load(model_path)
 
     # Optional label encoder for models trained on encoded labels (e.g., XGBoost)
     le = None
@@ -415,7 +448,16 @@ def main():
         except Exception:
             le = None
 
-    df = _load(args.input)
+    df = _load(inp)
+
+    # Validate required columns if we can infer them
+    req = _expected_columns_from_pipeline(model)
+    if isinstance(req, list) and req:
+        missing = [c for c in req if c not in df.columns]
+        if missing:
+            print('Error: missing required input columns:', ', '.join(missing))
+            sys.exit(2)
+
     preds = model.predict(df)
     if le is not None:
         try:
@@ -423,7 +465,9 @@ def main():
         except Exception:
             pass
 
-    out = pd.DataFrame({'predicted_label': preds})
+    # Start with all original columns, then append predictions and probabilities
+    out = df.copy()
+    out['predicted_label'] = preds
     # probabilities (if available)
     try:
         proba = model.predict_proba(df)
@@ -431,7 +475,7 @@ def main():
         if le is not None:
             classes = getattr(le, 'classes_', None)
         if classes is None:
-            classes = getattr(model.named_steps['clf'], 'classes_', None)
+            classes = getattr(getattr(model, 'named_steps', {}).get('clf', None), 'classes_', None)
         if classes is not None:
             import numpy as np
             proba_df = pd.DataFrame(proba, columns=[f'proba_{c}' for c in classes])
@@ -440,8 +484,12 @@ def main():
     except Exception:
         pass
 
-    out.to_csv(args.output, index=False)
-    print('Wrote', args.output)
+    if outp.lower().endswith('.xlsx'):
+        with pd.ExcelWriter(outp, engine='openpyxl') as w:
+            out.to_excel(w, index=False)
+    else:
+        out.to_csv(outp, index=False)
+    print('Wrote', outp)
 
 
 if __name__ == '__main__':

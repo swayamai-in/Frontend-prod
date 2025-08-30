@@ -126,10 +126,10 @@ def get_new_column_name(df, name='Summary'):
 
 def get_regression_type(job_folder):
     """
-    Determine the regression type based on the job folder name (reads ssmp.conf).
+    Determine the regression type based on the job folder's swayamml.conf.
     """
     config = configparser.ConfigParser()
-    config_file = os.path.join(job_folder, 'ssmp.conf')
+    config_file = os.path.join(job_folder, 'swayamml.conf')
     if not os.path.exists(config_file):
         return 'default'
     config.read(config_file)
