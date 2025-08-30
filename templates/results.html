@@ -72,6 +72,12 @@
                 </td>
               </tr>
             {% endif %}
+            {% if use_case == 'affinity' %}
+              <tr>
+                <th scope="row">Task</th>
+                <td>Affinity Analysis</td>
+              </tr>
+            {% endif %}
           </tbody>
         </table>
       </div>
@@ -192,6 +198,35 @@
         <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-mixed')">Copy</button>
       </div>
       <p class="mb-0">Files the script expects next to your input file: <code>ssmp.conf</code>, the best model <code>*.pkl</code>, <code>encoding.pkl</code>, <code>imputer.pkl</code>, <code>scaler.pkl</code>, and, for NLP/Mixed, the embedding artifact (e.g., <code>tfidf_vectorizer_ngram1.pkl</code> or <code>word2vec_model.pkl</code>).</p>
+    </div>
+  </section>
+  {% elif use_case == 'affinity' %}
+  <section id="guidance-affinity" class="mb-4">
+    <h3 class="h6">How to use the affinity results</h3>
+    <div class="small text-muted">
+      <p class="mb-1">Generated files:</p>
+      <ul>
+        <li><strong>affinity_itemsets.csv</strong>: frequent itemsets and their <em>Support</em>.</li>
+        <li><strong>affinity_rules.csv</strong> (or <strong>affinity_rules.db</strong> if there are more than 10,000 rules; a <strong>affinity_rules_top10k.csv</strong> preview is also included): associations shown as <em>Antecedent</em> → <em>Consequent</em>.</li>
+        <li><strong>affinity_results.xlsx</strong>: Excel workbook with two sheets: <em>itemsets</em> and <em>rules</em>.</li>
+        <li><strong>affinity_baskets.csv</strong>: basket-to-items mapping for drill‑down. The first column is your selected Index column (or a generated <code>row_id</code>).</li>
+      </ul>
+      <p class="mb-1">Columns in <em>rules</em>:</p>
+      <ul>
+        <li><strong>Antecedent</strong>: items on the left-hand side (if present).</li>
+        <li><strong>Consequent</strong>: items on the right-hand side (predicted to co-occur).</li>
+        <li><strong>Support</strong>: fraction of baskets containing all items in the rule.</li>
+        <li><strong>Confidence</strong>: P(Consequent | Antecedent).</li>
+        <li><strong>Lift</strong>: how many times more likely the consequent appears with the antecedent vs. at random (lift &gt; 1 indicates positive association).</li>
+        <li><strong>Leverage</strong>: difference between observed and expected joint frequency (<code>support(A∪C) − support(A)×support(C)</code>).</li>
+        <li><strong>Conviction</strong>: strength of implication considering how often the rule would be wrong; higher is stronger.</li>
+      </ul>
+      <p class="mb-1">Tips:</p>
+      <ul>
+        <li>Sort by <em>Lift</em> (desc) then <em>Confidence</em> to find the most actionable rules.</li>
+        <li>Use <strong>affinity_baskets.csv</strong> to inspect specific baskets that triggered a rule.</li>
+        <li>If you see too many/few rules, adjust <em>Min support</em>, <em>Min confidence</em>, or add a <em>Min lift</em> filter and rerun.</li>
+      </ul>
     </div>
   </section>
   {% elif use_case == 'anomaly_numeric' %}

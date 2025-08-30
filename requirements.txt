@@ -22,3 +22,4 @@ torch
 sentencepiece
 xgboost
 sentence-transformers
+mlxtend

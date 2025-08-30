@@ -49,6 +49,27 @@ document.addEventListener('DOMContentLoaded', function(){
           addItems: true // allow arbitrary/taggable items
         });
 
+        // Expose instance and helpers for other scripts (e.g., configure.html) to toggle enable/disable
+        try {
+          window.swayamFieldsChoices = choicesInstance;
+          window.swayamEnableFields = function(){
+            try { choicesInstance.enable(); } catch(e){}
+            try { fields.disabled = false; fields.removeAttribute('disabled'); fields.setAttribute('aria-disabled','false'); } catch(e){}
+            try {
+              var wrap = fields.closest('.choices') || (fields.parentElement && fields.parentElement.querySelector('.choices'));
+              if(wrap){ wrap.classList.remove('is-disabled'); wrap.setAttribute('aria-disabled','false'); }
+            } catch(e){}
+          };
+          window.swayamDisableFields = function(){
+            try { choicesInstance.disable(); } catch(e){}
+            try { fields.disabled = true; fields.setAttribute('disabled','disabled'); fields.setAttribute('aria-disabled','true'); } catch(e){}
+            try {
+              var wrap = fields.closest('.choices') || (fields.parentElement && fields.parentElement.querySelector('.choices'));
+              if(wrap){ wrap.classList.add('is-disabled'); wrap.setAttribute('aria-disabled','true'); }
+            } catch(e){}
+          };
+        } catch(e) { /* ignore */ }
+
         // wire select-all / clear-all buttons (works with underlying <select>)
         var selectAllBtn = document.getElementById('selectAllFields');
         var clearAllBtn = document.getElementById('clearAllFields');

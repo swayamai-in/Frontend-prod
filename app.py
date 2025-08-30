@@ -93,7 +93,8 @@ def index():
         ('non_nlp_clustering', 'Clustering (Numerical/Categorical Data)'),
     ('anomaly_numeric', 'Anomaly Detection (Numerical Data)'),
     ('regression', 'Regression'),
-    ('text_similarity', 'Text Similarity')
+    ('text_similarity', 'Text Similarity'),
+    ('affinity', 'Affinity Analysis')
     ]
     return render_template('index.html', use_cases=use_cases)
 
@@ -169,6 +170,7 @@ def upload():
     'anomaly_numeric': 'Anomaly Detection (Numerical Data)',
     'regression': 'Regression',
     'text_similarity': 'Text Similarity',
+    'affinity': 'Affinity Analysis',
     }
     key = use_case or ''
     use_case_label = use_case_labels.get(key, key or 'Unknown')
@@ -190,6 +192,18 @@ def run_job():
     neutral_band = bool(request.form.get('neutral_band'))
     text_column = request.form.get('text_column') or ''
     input_text = request.form.get('input_text') or ''
+    # Affinity-specific
+    affinity_algo = request.form.get('affinity_algo') or 'apriori'
+    affinity_mode = request.form.get('affinity_mode') or 'single'
+    affinity_index_col = request.form.get('affinity_index_col') or ''
+    affinity_single_text_col = request.form.get('affinity_single_text_col') or ''
+    affinity_delimiter = request.form.get('affinity_delimiter') or ','
+    affinity_min_support = float(request.form.get('affinity_min_support') or 0.05)
+    affinity_min_confidence = float(request.form.get('affinity_min_confidence') or 0.3)
+    affinity_min_lift = request.form.get('affinity_min_lift')
+    affinity_min_lift = (float(affinity_min_lift) if affinity_min_lift not in (None, '') else None)
+    affinity_max_rules = request.form.get('affinity_max_rules')
+    affinity_max_rules = (int(affinity_max_rules) if affinity_max_rules not in (None, '') else None)
 
     job_upload_dir = os.path.join(UPLOAD_FOLDER, str(job_id))
     if not os.path.exists(job_upload_dir):
@@ -261,6 +275,25 @@ def run_job():
                     input_text,
                     output_job_dir,
                     index_col=(index_column or None),
+                )
+            )
+        elif use_case == 'affinity':
+            from affinity_analysis import affinity_analysis_process
+            # For multi-column mode, use selected fields as item columns; for single, use provided text column
+            summary, customer_files, num_models = normalize_process_return(
+                affinity_analysis_process(
+                    file_path,
+                    output_job_dir,
+                    algo=affinity_algo,
+                    index_col=(affinity_index_col or None),
+                    data_mode=affinity_mode,
+                    fields=fields,
+                    single_text_column=(affinity_single_text_col or None),
+                    delimiter=affinity_delimiter,
+                    min_support=affinity_min_support,
+                    min_confidence=affinity_min_confidence,
+                    min_lift=affinity_min_lift,
+                    max_rules=affinity_max_rules,
                 )
             )
         else:
@@ -423,6 +456,7 @@ def run_job():
     'anomaly_numeric': 'Anomaly Detection (Numerical Data)',
     'regression': 'Regression',
     'text_similarity': 'Text Similarity',
+    'affinity': 'Affinity Analysis (Market Basket)',
     }
     key = use_case or ''
     use_case_label = use_case_labels.get(key, key or 'Unknown')

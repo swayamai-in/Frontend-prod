@@ -29,9 +29,86 @@
           {% endfor %}
         </select>
         <div class="form-text">Use Ctrl/Cmd to select multiple fields. Or use the buttons to select/clear all.</div>
+        {% if use_case == 'affinity' %}
+          <div id="affinity-fields-note" class="small text-muted mt-1">Used only in Multiple columns mode. Ignored in Single column mode.</div>
+        {% endif %}
         {% if use_case == 'sentiment' %}
           <div id="sentiment-one-field-hint" class="small mt-1 text-danger">For Sentiment Analysis, select exactly one text field.</div>
         {% endif %}
+      </div>
+    {% endif %}
+
+    {% if use_case == 'affinity' %}
+      <div class="col-12">
+        <div class="alert alert-info small">
+          Choose input mode and parameters. In single-column mode, pick a column that contains a list of items per basket (e.g., "Bread, Milk"). You can also handle long-format data by setting Index column to your basket ID and Items column to the product name column (one row per item). In multi-column mode, select item indicator columns above.
+        </div>
+      </div>
+      <div class="col-12 col-md-4">
+        <label for="affinity_algo" class="form-label">Algorithm</label>
+        <select name="affinity_algo" id="affinity_algo" class="form-select">
+          <option value="apriori" selected>Apriori</option>
+          <option value="fpgrowth">FP‑Growth</option>
+        </select>
+      </div>
+      <div class="col-12 col-md-4">
+        <label for="affinity_mode" class="form-label">Input mode</label>
+        <select name="affinity_mode" id="affinity_mode" class="form-select">
+          <option value="single" selected>Single column (items list)</option>
+          <option value="multi">Multiple columns (one-hot/indicators)</option>
+        </select>
+      </div>
+      <div class="col-12 col-md-4">
+        <label for="affinity_index_col" class="form-label">Index column (optional)</label>
+        <select name="affinity_index_col" id="affinity_index_col" class="form-select">
+          <option value="">None</option>
+          {% for c in columns %}
+            <option value="{{ c }}">{{ c }}</option>
+          {% endfor %}
+        </select>
+        <div class="form-text">Used only for output reference; not required.</div>
+      </div>
+
+      <div class="col-12 col-md-6" id="affinity-single-col-wrap">
+        <label for="affinity_single_text_col" class="form-label">Items column</label>
+        <select name="affinity_single_text_col" id="affinity_single_text_col" class="form-select">
+          <option value="">-- select --</option>
+          {% for c in columns %}
+            <option value="{{ c }}">{{ c }}</option>
+          {% endfor %}
+        </select>
+        <div class="form-text">Each row should contain a comma-separated list of items.</div>
+      </div>
+      <div class="col-12 col-md-3">
+        <label for="affinity_delimiter" class="form-label">Delimiter</label>
+        <input type="text" name="affinity_delimiter" id="affinity_delimiter" class="form-control" value="," maxlength="3" />
+      </div>
+      <div class="col-6 col-md-3">
+        <label for="affinity_min_support" class="form-label">Min support</label>
+        <input type="number" step="0.001" min="0" max="1" name="affinity_min_support" id="affinity_min_support" class="form-control" value="0.05" />
+      </div>
+      <div class="col-6 col-md-3">
+        <label for="affinity_min_confidence" class="form-label">Min confidence</label>
+        <input type="number" step="0.01" min="0" max="1" name="affinity_min_confidence" id="affinity_min_confidence" class="form-control" value="0.3" />
+      </div>
+      <div class="col-6 col-md-3">
+        <label for="affinity_min_lift" class="form-label">Min lift (optional)</label>
+        <input type="number" step="0.01" min="0" name="affinity_min_lift" id="affinity_min_lift" class="form-control" placeholder="e.g., 1.2" />
+      </div>
+      <div class="col-6 col-md-3">
+        <label for="affinity_max_rules" class="form-label">Max rules (optional)</label>
+        <input type="number" step="1" min="1" name="affinity_max_rules" id="affinity_max_rules" class="form-control" placeholder="e.g., 20000" />
+      </div>
+      <div class="col-12">
+        <div class="alert alert-secondary small">
+          Outputs generated:
+          <ul class="mb-0 ps-3">
+            <li><strong>affinity_itemsets.csv</strong> (frequent itemsets with <em>Support</em>).</li>
+            <li><strong>affinity_rules.csv</strong> (or <strong>affinity_rules.db</strong> if &gt; 10k rules, plus <strong>affinity_rules_top10k.csv</strong>): rules as <em>Antecedent</em> → <em>Consequent</em> with <em>Support</em>, <em>Confidence</em>, <em>Lift</em>, <em>Leverage</em>, <em>Conviction</em>.</li>
+            <li><strong>affinity_results.xlsx</strong> (Excel with Itemsets and Rules sheets).</li>
+            <li><strong>affinity_baskets.csv</strong> (basket → items mapping using your Index column or a generated row_id).</li>
+          </ul>
+        </div>
       </div>
     {% endif %}
 
@@ -170,6 +247,20 @@
   const hint = document.getElementById('sentiment-one-field-hint');
   const textColumnSel = document.getElementById('text_column');
   const inputText = document.getElementById('input_text');
+  // Affinity controls
+  const affMode = document.getElementById('affinity_mode');
+  const affSingleWrap = document.getElementById('affinity-single-col-wrap');
+  const affItemsSel = document.getElementById('affinity_single_text_col');
+  const affFieldsNote = document.getElementById('affinity-fields-note');
+  const btnSelectAll = document.getElementById('selectAllFields');
+  const btnClearAll = document.getElementById('clearAllFields');
+
+  function ensureEnabledLater(el){
+    if (!el) return;
+    // Some scripts/styles may reapply disabled; force-enable shortly after
+    setTimeout(()=>{ try { el.disabled = false; el.removeAttribute('disabled'); el.setAttribute('aria-disabled','false'); el.classList.remove('disabled'); } catch(e){} }, 0);
+    setTimeout(()=>{ try { el.disabled = false; el.removeAttribute('disabled'); el.setAttribute('aria-disabled','false'); el.classList.remove('disabled'); } catch(e){} }, 50);
+  }
 
     function selectedCount() {
       if (!fieldsEl) return 0;
@@ -196,15 +287,86 @@
       return ok;
     }
 
+    function toggleAffinityUI(){
+      if (useCase !== 'affinity') return;
+      const mode = affMode ? affMode.value : 'single';
+      if (affSingleWrap) affSingleWrap.style.display = (mode === 'single') ? '' : 'none';
+      // Disable multi-select fields in single-column mode (ignored by backend)
+    if (fieldsEl) {
+        const single = (mode === 'single');
+        if (single) {
+      if (window.swayamDisableFields) { try { window.swayamDisableFields(); } catch(e){} }
+      fieldsEl.disabled = true;
+      fieldsEl.setAttribute('aria-disabled', 'true');
+      fieldsEl.classList.add('disabled');
+          if (btnSelectAll) btnSelectAll.disabled = true;
+          if (btnClearAll) btnClearAll.disabled = true;
+        } else {
+          // Aggressively remove any disabled state left by the browser
+      if (window.swayamEnableFields) { try { window.swayamEnableFields(); } catch(e){} }
+          fieldsEl.disabled = false;
+          fieldsEl.removeAttribute('disabled');
+          fieldsEl.setAttribute('aria-disabled', 'false');
+          fieldsEl.classList.remove('disabled');
+          if (btnSelectAll) btnSelectAll.disabled = false;
+          if (btnClearAll) btnClearAll.disabled = false;
+          ensureEnabledLater(fieldsEl);
+        }
+        if (affFieldsNote){
+          affFieldsNote.textContent = single
+            ? 'Ignored in Single column mode.'
+            : 'Used in Multiple columns mode to indicate items (1/true = present).';
+        }
+      }
+    }
+
+    function validateAffinity(){
+      if (useCase !== 'affinity') return true;
+      const mode = affMode ? affMode.value : 'single';
+      let ok = true;
+      if (mode === 'single'){
+        ok = !!(affItemsSel && affItemsSel.value);
+      } else {
+        // require at least one selected field for multi-column mode
+        const cnt = fieldsEl && (fieldsEl.selectedOptions ? fieldsEl.selectedOptions.length : Array.from(fieldsEl.options||[]).filter(o=>o.selected).length);
+        ok = (cnt && cnt > 0);
+      }
+      if (runButton) runButton.disabled = !ok;
+      return ok;
+    }
+
     // Initial state
     validateSentiment();
     validateSimilarity();
+    toggleAffinityUI();
+    validateAffinity();
   if (fieldsEl) {
-      fieldsEl.addEventListener('change', ()=>{ validateSentiment(); validateSimilarity(); });
-      fieldsEl.addEventListener('input', ()=>{ validateSentiment(); validateSimilarity(); });
+      fieldsEl.addEventListener('change', ()=>{ validateSentiment(); validateSimilarity(); validateAffinity(); });
+      fieldsEl.addEventListener('input', ()=>{ validateSentiment(); validateSimilarity(); validateAffinity(); });
     }
   if (textColumnSel) textColumnSel.addEventListener('change', validateSimilarity);
   if (inputText) inputText.addEventListener('input', validateSimilarity);
+  if (affMode) {
+    affMode.addEventListener('change', ()=>{ toggleAffinityUI(); validateAffinity(); });
+    affMode.addEventListener('input', ()=>{ toggleAffinityUI(); validateAffinity(); });
+  }
+
+  // Wire Select all / Clear actions
+  if (btnSelectAll && fieldsEl) {
+    btnSelectAll.addEventListener('click', function(){
+      if (fieldsEl.disabled) return;
+      Array.from(fieldsEl.options || []).forEach(o => o.selected = true);
+      fieldsEl.dispatchEvent(new Event('change'));
+    });
+  }
+  if (btnClearAll && fieldsEl) {
+    btnClearAll.addEventListener('click', function(){
+      if (fieldsEl.disabled) return;
+      Array.from(fieldsEl.options || []).forEach(o => o.selected = false);
+      fieldsEl.dispatchEvent(new Event('change'));
+    });
+  }
+  if (affItemsSel) affItemsSel.addEventListener('change', validateAffinity);
 
     form.addEventListener('submit', function(e) {
       if (useCase === 'sentiment' && !validateSentiment()) {
@@ -214,6 +376,11 @@
         return false;
       }
   if (useCase === 'text_similarity' && !validateSimilarity()){
+        e.preventDefault();
+        e.stopPropagation();
+        return false;
+      }
+      if (useCase === 'affinity' && !validateAffinity()){
         e.preventDefault();
         e.stopPropagation();
         return false;

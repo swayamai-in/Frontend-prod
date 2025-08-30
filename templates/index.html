@@ -63,6 +63,13 @@
               <path class="g" d="M10 14a5 5 0 0 1 0-7l1.5-1.5a5 5 0 0 1 7 7L17 14"/>
               <path class="g" d="M14 10a5 5 0 0 1 0 7L12.5 19a5 5 0 1 1-7-7L7 10"/>
             </svg>
+              {% elif val == 'affinity' %}
+              <!-- 3D-ish basket icon -->
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="g" d="M3 7h18M5 7l2 12h10l2-12"/>
+                <circle class="f" cx="9" cy="20" r="1.5"/>
+                <circle class="f" cx="15" cy="20" r="1.5"/>
+              </svg>
             {% else %}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path class="g" d="M4 6h16M4 12h16M4 18h16"/></svg>
             {% endif %}
@@ -84,6 +91,8 @@
                 Analyze text sentiment with fast/accurate/financial/multilingual models.
               {% elif val == 'text_similarity' %}
                 Compare one input text against a selected text column using cosine similarity.
+              {% elif val == 'affinity' %}
+                Discover affinities via Apriori/FP‑Growth; export Antecedent → Consequent with support, confidence, lift.
               {% else %}
                 Select the {{ label }} pipeline.
               {% endif %}
