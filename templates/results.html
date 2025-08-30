@@ -233,6 +233,41 @@
         <li>From these itemsets, we generate association rules that meet <em>Min confidence</em> (and optional <em>Min lift</em>).</li>
         <li>If only a handful of rules appear (e.g., 3), it typically means item co‑occurrence is sparse at your thresholds. Try lowering <em>Min support</em> (e.g., 0.02 → 0.01) or <em>Min confidence</em>, or remove a strict <em>Min lift</em> to discover more rules.</li>
       </ul>
+
+      <h4 class="h6 mt-3">Use the SQLite DB (if generated)</h4>
+      <p class="mb-1">When the rules exceed 10,000, we save them to <code>affinity_rules.db</code> (table: <code>rules</code>). You can query or export with Python or the <code>sqlite3</code> CLI.</p>
+
+      <div class="mb-2 small">Option A — Python (recommended):</div>
+      <div class="position-relative mb-2">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-db-preview" class="language-powershell">python -c 'import sqlite3, pandas as pd; con=sqlite3.connect("affinity_rules.db"); q="SELECT * FROM rules ORDER BY Lift DESC, Confidence DESC LIMIT 20"; df=pd.read_sql(q, con); print(df.to_string(index=False))'</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-db-preview')">Copy</button>
+      </div>
+      <div class="position-relative mb-2">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-db-count" class="language-powershell">python -c 'import sqlite3; con=sqlite3.connect("affinity_rules.db"); cur=con.cursor(); cur.execute("SELECT COUNT(*) FROM rules"); print(cur.fetchone()[0])'</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-db-count')">Copy</button>
+      </div>
+      <div class="position-relative mb-3">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-db-export" class="language-powershell">python -c 'import sqlite3, pandas as pd; con=sqlite3.connect("affinity_rules.db"); q="SELECT * FROM rules ORDER BY Lift DESC, Confidence DESC LIMIT 100000"; pd.read_sql(q, con).to_csv("rules_export.csv", index=False)'</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-db-export')">Copy</button>
+      </div>
+
+      <div class="mb-2 small">Option B — sqlite3 CLI (if installed):</div>
+      <div class="position-relative mb-2">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-cli-schema" class="language-powershell">sqlite3 .\affinity_rules.db ".schema rules"</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-cli-schema')">Copy</button>
+      </div>
+      <div class="position-relative mb-2">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-cli-count" class="language-powershell">sqlite3 .\affinity_rules.db "SELECT COUNT(*) FROM rules;"</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-cli-count')">Copy</button>
+      </div>
+      <div class="position-relative mb-2">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-cli-top" class="language-powershell">sqlite3 .\affinity_rules.db "SELECT * FROM rules ORDER BY Lift DESC, Confidence DESC LIMIT 20;"</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-cli-top')">Copy</button>
+      </div>
+      <div class="position-relative mb-3">
+        <pre class="mb-2 small bg-light p-2 rounded"><code id="cmd-cli-export" class="language-powershell">sqlite3 .\affinity_rules.db -header -csv "SELECT * FROM rules ORDER BY Lift DESC, Confidence DESC LIMIT 100000" &gt; rules_export.csv</code></pre>
+        <button type="button" class="btn btn-sm btn-outline-secondary position-absolute" style="top:4px; right:4px;" onclick="copyCmd('cmd-cli-export')">Copy</button>
+      </div>
     </div>
   </section>
   {% elif use_case == 'anomaly_numeric' %}
