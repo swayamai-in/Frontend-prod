@@ -227,6 +227,12 @@
         <li>Use <strong>affinity_baskets.csv</strong> to inspect specific baskets that triggered a rule.</li>
         <li>If you see too many/few rules, adjust <em>Min support</em>, <em>Min confidence</em>, or add a <em>Min lift</em> filter and rerun.</li>
       </ul>
+      <p class="mb-1">How rules are generated and why you might see only a few:</p>
+      <ul>
+        <li>We first mine frequent itemsets using your <em>Min support</em> threshold and chosen algorithm (Apriori or FP‑Growth).</li>
+        <li>From these itemsets, we generate association rules that meet <em>Min confidence</em> (and optional <em>Min lift</em>).</li>
+        <li>If only a handful of rules appear (e.g., 3), it typically means item co‑occurrence is sparse at your thresholds. Try lowering <em>Min support</em> (e.g., 0.02 → 0.01) or <em>Min confidence</em>, or remove a strict <em>Min lift</em> to discover more rules.</li>
+      </ul>
     </div>
   </section>
   {% elif use_case == 'anomaly_numeric' %}

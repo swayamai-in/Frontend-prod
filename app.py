@@ -446,6 +446,10 @@ def run_job():
             f"</div>"
         )
 
+    # For Affinity Analysis, remove the table from UI (downloads + guidance only)
+    if use_case == 'affinity':
+        summary_html = None
+
     # Friendly labels for use cases
     use_case_labels = {
         'classification': 'Classification ( Textual Data)',
