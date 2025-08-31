@@ -158,7 +158,14 @@ def swayam_api():
 
 @app.route('/swayam-ed-game')
 def swayam_ed_game():
-    return render_template('section.html', title='SwayamEdGame', desc='Educational games coming soon.', slug='swayam-ed-game')
+    """SwayamEdGame hub: list available games."""
+    return render_template('swayam_ai/ed_game/index.html')
+
+
+@app.route('/swayam-ed-game/sudoku')
+def swayam_ed_game_sudoku():
+    """Sudoku game page (client-side)."""
+    return render_template('swayam_ai/ed_game/sudoku.html')
 
 
 @app.route('/swayam-quiz-puzzles')

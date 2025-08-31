@@ -1,0 +1,39 @@
+{
+  "name": "sudoku-app",
+  "version": "1.0.0",
+  "description": "Open source Sudoku puzzle game with 1000+ puzzles",
+  "main": "index.html",
+  "scripts": {
+    "start": "node scripts/server.js",
+    "serve": "node scripts/server.js 8000",
+    "generate": "node scripts/generate-puzzles.js",
+    "validate": "node scripts/validate-puzzles.js",
+    "dev": "node scripts/server.js 3000"
+  },
+  "keywords": [
+    "sudoku",
+    "puzzle",
+    "game",
+    "javascript",
+    "html5",
+    "css3",
+    "open-source"
+  ],
+  "author": "Your Name",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yourusername/sudoku-app.git"
+  },
+  "homepage": "https://yourusername.github.io/sudoku-app",
+  "engines": {
+    "node": ">=14.0.0"
+  },
+  "devDependencies": {},
+  "dependencies": {},
+  "browserslist": [
+    "defaults",
+    "not IE 11",
+    "not op_mini all"
+  ]
+}

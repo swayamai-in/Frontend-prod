@@ -60,3 +60,20 @@ def test_app_upload_and_run_non_nlp_classification(client, tmp_path):
     assert r2.status_code == 200
     # should render results with downloads list
     assert b'results' in r2.data or b'Download' in r2.data
+
+
+def test_swayam_ed_game_routes(client):
+    # Hub should load
+    r = client.get('/swayam-ed-game')
+    assert r.status_code == 200
+    assert b'SwayamEdGame' in r.data or b'Sudoku' in r.data
+
+    # Sudoku page should load
+    r2 = client.get('/swayam-ed-game/sudoku')
+    assert r2.status_code == 200
+    # Basic elements
+    assert b'Sudoku' in r2.data
+    # Check for grid and controls above the grid
+    assert b'sudoku-grid' in r2.data
+    assert b'undo-btn' in r2.data
+    assert b'solve-btn' in r2.data
