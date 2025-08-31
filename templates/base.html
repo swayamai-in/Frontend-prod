@@ -81,6 +81,11 @@
       .dark .choices__list--dropdown, .dark .choices__list[aria-expanded] { background-color: #111827; color: rgba(226, 232, 240, 0.98); }
       .choices__item--selectable.is-highlighted { background-color: rgba(13,110,253,.1); }
       .dark .choices__item--selectable.is-highlighted { background-color: rgba(13,110,253,.25); }
+
+  /* Navbar chip (right ribbon) */
+  .navbar-chip { display:inline-flex; align-items:center; gap:.45rem; padding:.25rem .5rem; border-radius:999px; background: rgba(255,255,255,.15); color:#fff; backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,.25); }
+  .chip-icon { width: 18px; height: 18px; object-fit: contain; display:inline-block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.25)); }
+  .chip-text { font-weight:600; font-size:.85rem; letter-spacing:.25px; }
     </style>
   </head>
   <body class="bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200">
@@ -97,7 +102,7 @@
           <span class="navbar-toggler-icon"></span>
         </button>
         <div class="collapse navbar-collapse" id="mainNav">
-          <ul class="navbar-nav ms-auto mb-2 mb-lg-0 align-items-lg-center">
+          <ul class="navbar-nav ms-auto mb-2 mb-lg-0 align-items-lg-center w-100">
             <li class="nav-item"><a class="nav-link" href="{{ url_for('index') }}">Home</a></li>
             <li class="nav-item"><a class="nav-link" href="{{ url_for('swayam_ml') }}">SwayamML</a></li>
             <li class="nav-item ms-2">
@@ -106,6 +111,13 @@
               </button>
             </li>
           </ul>
+        </div>
+        <!-- Always-visible right ribbon chip -->
+        <div class="ms-auto d-flex align-items-center">
+          <span class="navbar-chip">
+            <img src="{{ url_for('static', filename='img/community.png') }}?v={{ current_year }}" alt="Community" class="chip-icon"/>
+            <span class="chip-text">Building Community</span>
+          </span>
         </div>
       </div>
     </nav>
